@@ -8,18 +8,21 @@
 	import UsersIcon from "phosphor-svelte/lib/UsersIcon";
 	import UsersThreeIcon from "phosphor-svelte/lib/UsersThreeIcon";
 
+	import { t } from "#lib/i18n/index.ts";
 	import {
 		acceptNSFWPics,
 		ethnicities,
 		healthPracticeLabels,
 		hivStatusLabels,
-		lookingFor as lookingForLabels,
+		lookingForAfterLabel,
 		meetAt as meetAtLabels,
 		relationshipStatuses,
 		tribes,
+		tribesAfterLabel,
 		vaccines as vaccineLabels,
 	} from "#lib/model/users/profiles.ts";
 	import AboutMe from "./AboutMe.svelte";
+	import CreationEstimate from "./CreationEstimate.svelte";
 	import Distance from "./Distance.svelte";
 	import Genders from "./fields/GendersPronouns.svelte";
 	import HivStatusIcon from "./fields/HivStatusIcon.svelte";
@@ -33,6 +36,8 @@
 	import ProfileHeading from "./ProfileHeading.svelte";
 	import ProfileSection from "./ProfileSection.svelte";
 	import ProfileTags from "./ProfileTags.svelte";
+	import ProfileRightNowPost from "./right-now-post/ProfileRightNowPost.svelte";
+	import RightNowBadge from "./RightNowBadge.svelte";
 	import SexualPosition from "./SexualPosition.svelte";
 
 	let { profileState }: { profileState: ProfileState } = $props();
@@ -47,7 +52,9 @@
 		age,
 		onlineUntil,
 		seen,
+		isVisiting,
 		distance,
+		rightNow,
 		isNew,
 		sexualPosition,
 		height,
@@ -85,8 +92,10 @@
 				onlineUntil={onlineUntil ?? null}
 				{seen}
 				self={ourProfile}
+				{isVisiting}
 			/>
 			<Distance {distance} />
+			<RightNowBadge status={rightNow} />
 			<NewBadge {isNew} />
 		</div>
 		{#if sexualPosition !== null || height !== null || weight !== null || bodyType !== null}
@@ -97,11 +106,20 @@
 				<Height {height} {weight} {bodyType} />
 			</div>
 		{/if}
+		{#if profileState.rightNowPost !== null}
+			<ProfileRightNowPost
+				post={profileState.rightNowPost}
+				own={ourProfile}
+				{displayName}
+				onlineUntil={onlineUntil ?? null}
+				distance={distance ?? undefined}
+			/>
+		{/if}
 		<ProfileTags tags={profileTags} />
 		{#if aboutMe !== null}
 			<AboutMe>{aboutMe}</AboutMe>
 		{/if}
-		<ProfileSection title="Stats">
+		<ProfileSection title={t("common.profileSections.stats")}>
 			<Genders {genders} {pronouns} />
 			<LookupField
 				icon={UsersThreeIcon}
@@ -119,56 +137,57 @@
 				options={relationshipStatuses}
 			/>
 		</ProfileSection>
-		<ProfileSection title="Expectations">
+		<ProfileSection title={t("common.profileSections.expectations")}>
 			<LookupField
 				icon={UsersThreeIcon}
-				label="I'm Into"
+				label={t("profile.fields.imInto")}
 				value={tribesImInto}
-				options={tribes}
+				options={tribesAfterLabel}
 			/>
 			<LookupField
 				icon={EyesIcon}
 				weight="fill"
-				label="Looking For"
+				label={t("profile.fields.lookingFor")}
 				value={lookingFor}
-				options={lookingForLabels}
+				options={lookingForAfterLabel}
 			/>
 			<LookupField
 				icon={HouseIcon}
-				label="Meet At"
+				label={t("profile.fields.meetAt")}
 				value={meetAt}
 				options={meetAtLabels}
 			/>
 			<LookupField
 				icon={CameraIcon}
-				label="NSFW Pics?"
+				label={t("profile.fields.acceptNsfwPics")}
 				value={nsfw}
 				options={acceptNSFWPics}
 			/>
 		</ProfileSection>
-		<ProfileSection title="Health">
+		<ProfileSection title={t("common.profileSections.health")}>
 			<LookupField
 				icon={HivStatusIcon}
-				label="HIV Status"
+				label={t("profile.fields.hivStatus")}
 				value={hivStatus}
 				options={hivStatusLabels}
 			/>
 			<LastTested lastTestedDate={lastTestedDateValue} />
 			<LookupField
 				icon={SyringeIcon}
-				label="Vaccinated for"
+				label={t("profile.fields.vaccinatedFor")}
 				value={vaccines}
 				options={vaccineLabels}
 			/>
 			<LookupField
 				icon={HeartbeatIcon}
-				label="Health Practices"
+				label={t("common.profileFields.healthPractices")}
 				value={sexualHealthValue}
 				options={healthPracticeLabels}
 			/>
 		</ProfileSection>
-		<ProfileSection title="Socials">
+		<ProfileSection title={t("common.profileSections.socials")}>
 			<Socials socials={socialNetworks} />
 		</ProfileSection>
+		<CreationEstimate profileId={profileState.profileId} />
 	</div>
 {/if}

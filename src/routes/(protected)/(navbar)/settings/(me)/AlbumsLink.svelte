@@ -8,9 +8,15 @@
 	import MediaImage from "#lib/components/shared/MediaImage.svelte";
 	import * as Item from "#lib/components/ui/item/index.ts";
 	import { Skeleton } from "#lib/components/ui/skeleton/index.ts";
+	import { t } from "#lib/i18n/index.ts";
 	import { proxyMediaUrl } from "#lib/util/media.ts";
 
-	let { ourProfileId }: { ourProfileId: number } = $props();
+	let {
+		ourProfileId,
+		...attributes
+	}: {
+		ourProfileId: number;
+	} & import("svelte/elements").HTMLAttributes<HTMLElement> = $props();
 
 	const myAlbums = untrack(() => getMyAlbumsState(ourProfileId));
 
@@ -26,12 +32,12 @@
 	void myAlbums.refresh();
 </script>
 
-<Item.Root variant="outline">
+<Item.Root variant="outline" {...attributes}>
 	{#snippet child({ props })}
 		<a
 			href="/settings/albums"
 			{...props}
-			class={["rounded-full", props.class, "flex-nowrap!"]}
+			class={["rounded-full", props.class, "flex-nowrap! ps-3.5"]}
 		>
 			<Item.Media class="size-10 overflow-hidden rounded-full">
 				{#if loading}
@@ -54,7 +60,7 @@
 				<Item.Title
 					class="inline-block w-full min-w-0 truncate text-left"
 				>
-					My Albums
+					{t("settings.subpage.titles.albums")}
 				</Item.Title>
 			</Item.Content>
 			<Item.Actions>

@@ -3,6 +3,7 @@
 	import Distance from "./Distance.svelte";
 	import OnlineStatus from "./OnlineStatus.svelte";
 	import ProfileHeading from "./ProfileHeading.svelte";
+	import RightNowBadge from "./RightNowBadge.svelte";
 
 	let { row, ourProfile }: { row: RenderedGridProfile; ourProfile: boolean } =
 		$props();
@@ -18,7 +19,9 @@
 			onlineUntil={row.onlineUntil}
 			seen={row.seen}
 			self={ourProfile}
+			isVisiting={row.isVisiting}
 		/>
 		<Distance distance={row.distance} />
+		<RightNowBadge status={row.rightNow} />
 	</div>
 </div>

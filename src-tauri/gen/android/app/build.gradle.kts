@@ -57,6 +57,9 @@ android {
         // Mirror of MIN_CHROMIUM_MAJOR in src-tauri/src/lib.rs.
         buildConfigField("int", "MIN_SUPPORTED_WEBVIEW_MAJOR", "111")
     }
+	androidResources {
+		localeFilters += prop("opengrind.android.localeFilters").split(",")
+	}
 	signingConfigs {
 		if (hasKeystore) {
 			create("release") {
@@ -76,6 +79,7 @@ android {
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
+            isPseudoLocalesEnabled = true
             packaging {
 				jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
                 jniLibs.keepDebugSymbols.add("*/armeabi-v7a/*.so")
@@ -161,6 +165,7 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    implementation("org.unifiedpush.android:connector:3.3.5")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")

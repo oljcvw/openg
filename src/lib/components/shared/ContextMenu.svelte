@@ -10,6 +10,7 @@
 	import { type Snippet, untrack } from "svelte";
 
 	import { dismissOnBackGesture } from "#lib/platform/back-gesture-event.svelte.ts";
+	import { registerModal } from "#lib/platform/modal-presence.svelte.ts";
 	import { followViewportResizes } from "#lib/util/follow-viewport-resizes.ts";
 	import { safeAreaInsets } from "#lib/util/safe-area.ts";
 
@@ -47,14 +48,16 @@
 
 	let contextMenuDialog: HTMLDialogElement | null = $state(null);
 	let contextMenuList: HTMLDivElement | null = $state(null);
-	let contextMenuItems: HTMLDivElement | null = $state(null);
 	let contextMenuListPosition = $state({ x: 0, y: 0 });
 	let liftedBox = $state(untrack(() => anchor.getBoundingClientRect()));
+	let pressStartedOnScrim = false;
 
 	dismissOnBackGesture({
 		active: () => true,
 		dismiss: () => contextMenuDialog?.close(),
 	});
+
+	$effect(registerModal);
 
 	function safeAreaPadding() {
 		const { top, right, bottom, left } = safeAreaInsets();
@@ -80,7 +83,11 @@
 						alignmentAxis:
 							placement.startsWith("left") ||
 							placement.startsWith("right")
-								? -(contextMenuItems?.offsetTop ?? 0)
+								? -(
+										list.querySelector<HTMLElement>(
+											"[data-slot='context-menu-panel']",
+										)?.offsetTop ?? 0
+									)
 								: 0,
 					})),
 					flip({
@@ -104,14 +111,20 @@
 		});
 	});
 
+	function focusFirstShownItem(dialog: HTMLDialogElement) {
+		const items = dialog.querySelectorAll<HTMLElement>("[role='menuitem']");
+		[...items]
+			.find(
+				(item) =>
+					!("checkVisibility" in item) || item.checkVisibility(),
+			)
+			?.focus();
+	}
+
 	$effect(() => {
 		if (contextMenuDialog instanceof HTMLDialogElement) {
 			contextMenuDialog.showModal();
-			contextMenuDialog
-				.querySelector<HTMLElement>(
-					"[data-slot='context-menu-trigger']",
-				)
-				?.focus();
+			focusFirstShownItem(contextMenuDialog);
 		}
 	});
 </script>
@@ -119,8 +132,14 @@
 <dialog
 	class="menu-scrim fixed top-0 left-0 z-9999 size-full max-h-none max-w-none bg-transparent select-none"
 	bind:this={contextMenuDialog}
+	onpointerdown={(event) => {
+		pressStartedOnScrim = event.target === contextMenuDialog;
+	}}
 	onmousedown={(event) => {
+		const startedOnScrim = pressStartedOnScrim;
+		pressStartedOnScrim = false;
 		if (
+			startedOnScrim &&
 			event.currentTarget === contextMenuDialog &&
 			event.currentTarget === event.target
 		) {
@@ -129,6 +148,11 @@
 	}}
 	onclose={(event) => {
 		if (event.currentTarget.isConnected) onClose();
+	}}
+	onkeydown={(event) => {
+		if (event.key !== "Tab") return;
+		event.preventDefault();
+		event.currentTarget.close();
 	}}
 >
 	<div
@@ -150,8 +174,6 @@
 		style:top="{contextMenuListPosition.y}px"
 	>
 		{@render header?.()}
-		<div bind:this={contextMenuItems}>
-			{@render children?.()}
-		</div>
+		{@render children?.()}
 	</div>
 </dialog>

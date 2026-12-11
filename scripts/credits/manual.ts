@@ -6,11 +6,20 @@ const textsDir = new URL("texts/", import.meta.url);
 const textFiles = [
 	"apache-2.0.txt",
 	"bigint-license.txt",
+	"boxicons-license.txt",
+	"cc-by-3.0.txt",
+	"cc-by-4.0.txt",
+	"coolicons-license.txt",
 	"fastdoubleparser-notice.txt",
 	"jackson-core-notice.txt",
 	"jackson-notice.txt",
 	"noto-emoji-notice.txt",
+	"phosphor-icons-license.txt",
+	"pictogrammers-free-license.txt",
+	"protobuf-license.txt",
 	"shadcn-svelte-license.txt",
+	"tabler-icons-license.txt",
+	"zvidlib-license.txt",
 ] as const;
 
 type TextId = (typeof textFiles)[number];
@@ -85,14 +94,19 @@ export const universalReleaseApk: Record<string, string> = {
 	"com.fasterxml.jackson.core:jackson-core": "2.15.3",
 	"com.fasterxml.jackson.core:jackson-databind": "2.15.3",
 	"com.google.android.material:material": "1.12.0",
-	"com.google.errorprone:error_prone_annotations": "2.15.0",
+	"com.google.code.findbugs:jsr305": "3.0.2",
+	"com.google.code.gson:gson": "2.13.2",
+	"com.google.crypto.tink:tink": "1.23.0",
+	"com.google.errorprone:error_prone_annotations": "2.41.0",
 	"com.google.guava:listenablefuture": "1.0",
-	"org.jetbrains.kotlin:kotlin-stdlib": "2.0.21",
+	"com.google.protobuf:protobuf-java": "4.33.6",
+	"org.jetbrains.kotlin:kotlin-stdlib": "2.2.10",
 	"org.jetbrains.kotlinx:kotlinx-coroutines-android": "1.9.0",
 	"org.jetbrains.kotlinx:kotlinx-coroutines-core": "1.9.0",
 	"org.jetbrains.kotlinx:kotlinx-serialization-core": "1.7.3",
 	"org.jetbrains:annotations": "23.0.0",
 	"org.jspecify:jspecify": "1.0.0",
+	"org.unifiedpush.android:connector": "3.3.5",
 };
 
 const jetpack = "https://developer.android.com/jetpack/androidx";
@@ -106,9 +120,15 @@ const androidHomepages: Record<string, string> = {
 		"https://github.com/FasterXML/jackson-databind",
 	"com.google.android.material:material":
 		"https://github.com/material-components/material-components-android",
+	"com.google.code.findbugs:jsr305":
+		"https://github.com/findbugsproject/findbugs",
+	"com.google.code.gson:gson": "https://github.com/google/gson",
+	"com.google.crypto.tink:tink": "https://github.com/tink-crypto/tink-java",
 	"com.google.errorprone:error_prone_annotations":
 		"https://github.com/google/error-prone",
 	"com.google.guava:listenablefuture": "https://github.com/google/guava",
+	"com.google.protobuf:protobuf-java":
+		"https://github.com/protocolbuffers/protobuf",
 	"org.jetbrains.kotlin:kotlin-stdlib": "https://github.com/JetBrains/kotlin",
 	"org.jetbrains.kotlinx:kotlinx-coroutines-android":
 		"https://github.com/Kotlin/kotlinx.coroutines",
@@ -119,6 +139,8 @@ const androidHomepages: Record<string, string> = {
 	"org.jetbrains:annotations":
 		"https://github.com/JetBrains/java-annotations",
 	"org.jspecify:jspecify": "https://jspecify.dev",
+	"org.unifiedpush.android:connector":
+		"https://codeberg.org/UnifiedPush/android-connector",
 };
 
 const homepageOf = (coordinate: string) => {
@@ -136,6 +158,23 @@ const androidNotices: Record<string, TextId> = {
 	"com.fasterxml.jackson.core:jackson-core": "jackson-core-notice.txt",
 	"com.fasterxml.jackson.core:jackson-databind": "jackson-notice.txt",
 };
+
+type AndroidLicense = Pick<ManualEntry, "spdx" | "texts">;
+
+const androidLicenseOverrides: Record<string, AndroidLicense> = {
+	"com.google.protobuf:protobuf-java": {
+		spdx: "BSD-3-Clause",
+		texts: ["protobuf-license.txt"],
+	},
+};
+
+const androidLicenseOf = (coordinate: string): AndroidLicense =>
+	androidLicenseOverrides[coordinate] ?? {
+		spdx: "Apache-2.0",
+		texts: ["apache-2.0.txt" as const, androidNotices[coordinate]].filter(
+			(id) => id !== undefined,
+		),
+	};
 
 const bundledOutsideNodeModules: ManualEntry[] = [
 	{
@@ -165,6 +204,101 @@ const bundledOutsideNodeModules: ManualEntry[] = [
 		texts: ["apache-2.0.txt", "noto-emoji-notice.txt"],
 	},
 	{
+		id: "boxicons",
+		name: "Boxicons (door and pizza disguise icons, door modified)",
+		version: "1.0.5",
+		ecosystem: "asset",
+		spdx: "MIT",
+		url: "https://github.com/box-icons/boxicons-core",
+		texts: ["boxicons-license.txt"],
+	},
+	{
+		id: "coolicons",
+		name: "coolicons (signal disguise icon, modified)",
+		version: "5.2.0",
+		ecosystem: "asset",
+		spdx: "MIT",
+		url: "https://github.com/krystonschwarze/coolicons",
+		texts: ["coolicons-license.txt"],
+	},
+	{
+		id: "phosphor-icons",
+		name: "Phosphor Icons (disguise icons)",
+		version: "2.1.1",
+		ecosystem: "asset",
+		spdx: "MIT",
+		url: "https://github.com/phosphor-icons/core",
+		texts: ["phosphor-icons-license.txt"],
+	},
+	{
+		id: "tabler-icons",
+		name: "Tabler Icons (chat disguise icon)",
+		version: "3.50.0",
+		ecosystem: "asset",
+		spdx: "MIT",
+		url: "https://github.com/tabler/tabler-icons",
+		texts: ["tabler-icons-license.txt"],
+	},
+	{
+		id: "material-design-icons",
+		name: "Material Design Icons by Pictogrammers (hook disguise icon)",
+		version: "7.4.47",
+		ecosystem: "asset",
+		spdx: "Apache-2.0",
+		url: "https://github.com/Templarian/MaterialDesign",
+		texts: ["pictogrammers-free-license.txt", "apache-2.0.txt"],
+	},
+	{
+		id: "google-material-icons",
+		name: "Material Icons and Material Symbols by Google (disguise icons)",
+		ecosystem: "asset",
+		spdx: "Apache-2.0",
+		url: "https://github.com/google/material-design-icons",
+		texts: ["apache-2.0.txt"],
+	},
+	{
+		id: "remixicon",
+		name: "Remix Icon (SIM card disguise icon)",
+		version: "4.8.0",
+		ecosystem: "asset",
+		spdx: "Apache-2.0",
+		url: "https://github.com/Remix-Design/RemixIcon",
+		texts: ["apache-2.0.txt"],
+	},
+	{
+		id: "solar-icons",
+		name: "Solar icons by 480 Design (dumbbell, wind and cat disguise icons, modified)",
+		ecosystem: "asset",
+		spdx: "CC-BY-4.0",
+		url: "https://www.figma.com/community/file/1166831539721848736",
+		texts: ["cc-by-4.0.txt"],
+	},
+	{
+		id: "streamline-core",
+		name: "Streamline Core by Streamline (bus disguise icon)",
+		ecosystem: "asset",
+		spdx: "CC-BY-4.0",
+		url: "https://streamlinehq.com",
+		texts: ["cc-by-4.0.txt"],
+	},
+	{
+		id: "twemoji",
+		name: "Twemoji by Twitter, Inc. and other contributors (eggplant disguise icon)",
+		version: "17.0.3",
+		ecosystem: "asset",
+		spdx: "CC-BY-4.0",
+		url: "https://github.com/jdecked/twemoji",
+		texts: ["cc-by-4.0.txt"],
+	},
+	{
+		id: "game-icons-fishing-pole",
+		name: "Fishing pole by Delapouite from game-icons.net (disguise icon, modified)",
+		ecosystem: "asset",
+		spdx: "CC-BY-3.0",
+		url: "https://game-icons.net",
+		texts: ["cc-by-3.0.txt"],
+	},
+	{
 		id: "shadcn-svelte",
 		name: "shadcn-svelte",
 		version: "1.7.0",
@@ -172,6 +306,14 @@ const bundledOutsideNodeModules: ManualEntry[] = [
 		spdx: "MIT",
 		url: "https://shadcn-svelte.com",
 		texts: ["shadcn-svelte-license.txt"],
+	},
+	{
+		id: "zvidlib-aac-encoder",
+		name: "zvidlib-aac-encoder 0.5.61 (voice message encoder, modified)",
+		ecosystem: "rust",
+		spdx: "MIT",
+		url: "https://github.com/lsegal/zvidlib",
+		texts: ["zvidlib-license.txt"],
 	},
 ];
 
@@ -186,12 +328,8 @@ export const collectManualCredits = async (): Promise<CreditsChunk> => {
 			version,
 			ecosystem: "android",
 			platform: "android",
-			spdx: "Apache-2.0",
 			url: homepageOf(coordinate),
-			texts: [
-				"apache-2.0.txt" as const,
-				androidNotices[coordinate],
-			].filter((id) => id !== undefined),
+			...androidLicenseOf(coordinate),
 		}),
 	);
 

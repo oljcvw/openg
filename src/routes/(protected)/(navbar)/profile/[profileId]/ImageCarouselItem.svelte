@@ -1,4 +1,5 @@
 <script lang="ts">
+	import MatureContentCover from "#lib/components/mature-content/MatureContentCover.svelte";
 	import MediaImage from "#lib/components/shared/MediaImage.svelte";
 	import { Spinner } from "#lib/components/ui/spinner/index.ts";
 
@@ -8,30 +9,46 @@
 		eager,
 		createdAt,
 		label,
+		covered = false,
+		...attributes
 	}: {
 		src: string;
 		mediaHash: string;
 		eager: boolean;
 		createdAt: number | null;
 		label: string;
-	} = $props();
+		covered?: boolean;
+	} & import("svelte/elements").HTMLAttributes<HTMLElement> = $props();
 
 	let width: number | null = $state(null);
 	let height: number | null = $state(null);
 	let failedSrc: string | null = $state(null);
 	const failed = $derived(failedSrc === src);
+	const role = $derived.by(() => {
+		if (covered) {
+			return "group";
+		}
+		if (failed) {
+			return "img";
+		}
+		return undefined;
+	});
 </script>
 
-<a
-	class="item relative block aspect-auto h-full max-h-[inherit] w-full shrink-0 bg-stone-700"
+<svelte:element
+	this={covered ? "div" : "a"}
+	class="item focus-ring-overlay relative block aspect-auto h-full max-h-[inherit] w-full shrink-0 bg-stone-700"
+	data-slot="image-carousel-item"
 	data-cropped="true"
 	data-pswp-width={width}
 	data-pswp-height={height}
 	data-created-at={createdAt}
 	data-media-hash={mediaHash}
-	href={failed ? undefined : src}
+	href={covered || failed ? undefined : src}
+	{role}
 	aria-disabled={failed ? "true" : undefined}
 	aria-label={label}
+	{...attributes}
 >
 	{#if eager}
 		<MediaImage
@@ -52,7 +69,10 @@
 			/>
 		{/if}
 	{/if}
-</a>
+	{#if covered}
+		<MatureContentCover />
+	{/if}
+</svelte:element>
 
 <style lang="postcss">
 	@reference "$layout";

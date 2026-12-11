@@ -2,13 +2,13 @@
 	import SlidersHorizontalIcon from "phosphor-svelte/lib/SlidersHorizontalIcon";
 
 	import { genderFilterFlag } from "#lib/api/feature-flags-state.svelte.ts";
+	import AgeQuickFilter from "#lib/components/filters/age/AgeQuickFilter.svelte";
+	import PositionQuickFilter from "#lib/components/filters/position/PositionQuickFilter.svelte";
+	import { quickFilterChips } from "#lib/components/filters/quick-filter-chips.svelte.ts";
 	import QuickFilterButton from "#lib/components/filters/QuickFilterButton.svelte";
-	import { buttonVariants } from "#lib/components/ui/button/index.ts";
-	import * as ToggleGroup from "#lib/components/ui/toggle-group/index.ts";
+	import QuickFilterToggle from "#lib/components/filters/QuickFilterToggle.svelte";
 	import { gridState } from "#lib/grid/grid-state.svelte.ts";
-	import { defaultFilters } from "#lib/model/browse/grid/filters.ts";
-	import AgeQuickFilter from "./AgeQuickFilter.svelte";
-	import PositionQuickFilter from "./PositionQuickFilter.svelte";
+	import { t } from "#lib/i18n/index.ts";
 	import { sentFilterKeysWithoutQuickFilter } from "./quick-filters";
 
 	let {
@@ -16,9 +16,9 @@
 	}: { openFilters: { all: boolean; age: boolean; position: boolean } } =
 		$props();
 
-	const TOGGLE_FILTER_KEYS = ["isOnline", "isRightNow", "isFresh"] as const;
+	const chips = quickFilterChips();
 
-	const filters = $derived(gridState.filters.value ?? defaultFilters);
+	const filters = $derived(gridState.filters.current);
 	const { ageEnabled, positionEnabled } = $derived(filters);
 	const sheetOnlyFiltersSent = $derived(
 		sentFilterKeysWithoutQuickFilter({
@@ -30,55 +30,61 @@
 
 <QuickFilterButton
 	active={sheetOnlyFiltersSent}
-	label="All filters"
+	label={t("browse.quickFilters.a11y.allFilters")}
+	drawerOpen={openFilters.all}
 	onclick={() => (openFilters.all = true)}
+	{@attach chips.chip("all")}
 >
 	<SlidersHorizontalIcon />
 </QuickFilterButton>
-<QuickFilterButton active={ageEnabled} onclick={() => (openFilters.age = true)}>
-	Age
+<QuickFilterButton
+	active={ageEnabled}
+	drawerOpen={openFilters.age}
+	onclick={() => (openFilters.age = true)}
+	{@attach chips.chip("age")}
+>
+	{t("common.filters.age.label")}
 </QuickFilterButton>
 <QuickFilterButton
 	active={positionEnabled}
+	drawerOpen={openFilters.position}
 	onclick={() => (openFilters.position = true)}
+	{@attach chips.chip("position")}
 >
-	Position
+	{t("common.filters.position.label")}
 </QuickFilterButton>
-<ToggleGroup.Root
-	type="multiple"
-	variant="default"
-	bind:value={
-		() => TOGGLE_FILTER_KEYS.filter((key) => filters[key]),
-		(values: (typeof TOGGLE_FILTER_KEYS)[number][]) => {
-			gridState.filters.set({
-				isOnline: values.includes("isOnline"),
-				isRightNow: values.includes("isRightNow"),
-				isFresh: values.includes("isFresh"),
-			});
+<div class="flex h-9 w-fit items-center">
+	<QuickFilterToggle
+		bind:pressed={
+			() => filters.isOnline,
+			(isOnline) => gridState.filters.set({ isOnline })
 		}
-	}
-	size="sm"
-	class="h-9"
->
-	<ToggleGroup.Item
-		value="isOnline"
-		class={buttonVariants({ variant: "secondary" })}
+		{@attach chips.chip("online")}
 	>
-		Online
-	</ToggleGroup.Item>
-	<ToggleGroup.Item
-		value="isRightNow"
-		class={buttonVariants({ variant: "secondary" })}
+		{t("common.filters.online")}
+	</QuickFilterToggle>
+	<QuickFilterToggle
+		bind:pressed={
+			() => filters.isRightNow,
+			(isRightNow) => gridState.filters.set({ isRightNow })
+		}
+		{@attach chips.chip("rightNow")}
 	>
-		Right now
-	</ToggleGroup.Item>
-	<ToggleGroup.Item
-		value="isFresh"
-		class={buttonVariants({ variant: "secondary" })}
+		{t("common.filters.rightNow")}
+	</QuickFilterToggle>
+	<QuickFilterToggle
+		bind:pressed={
+			() => filters.isFresh,
+			(isFresh) => gridState.filters.set({ isFresh })
+		}
+		{@attach chips.chip("fresh")}
 	>
-		Fresh
-	</ToggleGroup.Item>
-</ToggleGroup.Root>
+		{t("common.filters.fresh")}
+	</QuickFilterToggle>
+</div>
 
-<AgeQuickFilter bind:open={openFilters.age} />
-<PositionQuickFilter bind:open={openFilters.position} />
+<AgeQuickFilter bind:open={openFilters.age} filters={gridState.filters} />
+<PositionQuickFilter
+	bind:open={openFilters.position}
+	filters={gridState.filters}
+/>

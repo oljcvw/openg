@@ -5,12 +5,16 @@
 	import UserAvatar from "#lib/components/profile/UserAvatar.svelte";
 	import * as Avatar from "#lib/components/ui/avatar/index.ts";
 	import * as Card from "#lib/components/ui/card/index.ts";
+	import { t } from "#lib/i18n/index.ts";
 	import type { ConversationProfile } from "../conversation-state.svelte";
 
 	let { profile }: { profile: ConversationProfile } = $props();
 </script>
 
-<a href="/profile/{profile.profileId}" class="flex-1 py-4 ps-0 pe-4">
+<a
+	href="/profile/{profile.profileId}"
+	class="flex-1 rounded-s-[--spacing(9.5)] rounded-e-chat-panel py-4 ps-2 pe-4 -outline-offset-2"
+>
 	<Card.Header class="flex items-center gap-4 px-0">
 		<Avatar.Root class="size-avatar after:rounded-full">
 			<UserAvatar
@@ -30,9 +34,9 @@
 				<DisplayName name={profile.name} class="truncate" />
 			</Card.Title>
 			{#if profile.distance === null}
-				<Card.Description class="truncate"
-					>Distance unknown</Card.Description
-				>
+				<Card.Description class="truncate">
+					{t("chat.conversation.navBar.distanceUnknown")}
+				</Card.Description>
 			{:else}
 				<Card.Description class="truncate">
 					<DistanceFormatted distance={profile.distance} />

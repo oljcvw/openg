@@ -12,6 +12,7 @@ const {
 	blockUserMock,
 	unblockUserMock,
 	showErrorToastMock,
+	writeTextMock,
 } = vi.hoisted(() => ({
 	getProfileMock: vi.fn(),
 	dataRefreshControlMock: vi.fn(),
@@ -20,6 +21,7 @@ const {
 	blockUserMock: vi.fn(),
 	unblockUserMock: vi.fn(),
 	showErrorToastMock: vi.fn(),
+	writeTextMock: vi.fn(),
 }));
 
 vi.mock("#lib/api/browse/hides.ts", async (importOriginal) => ({
@@ -34,6 +36,9 @@ vi.mock("#lib/api/browse/blocks.ts", async (importOriginal) => ({
 }));
 vi.mock("#lib/api/error-toast.ts", () => ({
 	showErrorToast: showErrorToastMock,
+}));
+vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
+	writeText: writeTextMock,
 }));
 
 vi.mock("#lib/api/users/profiles.ts", async (importOriginal) => ({
@@ -62,8 +67,14 @@ import {
 	BlockedProfileError,
 	HiddenProfileError,
 } from "#lib/api/users/profiles.ts";
+import { runningOn } from "#lib/test/platform.ts";
 import type { Profile } from "#lib/model/users/profiles.ts";
-import { flush, fullProfile, OUR_ID } from "./profile-pager-test-helpers";
+import {
+	flush,
+	fullProfile,
+	heldPull,
+	OUR_ID,
+} from "./profile-pager-test-helpers";
 import {
 	gridRow,
 	PROFILE_ID,
@@ -72,6 +83,7 @@ import {
 } from "./profile-pane-test-helpers";
 
 const SECOND_HASH = "secondphoto";
+const PHOTO_ROW = '[data-slot="profile-photo-row"]';
 
 const LOADED = {
 	profileId: PROFILE_ID,
@@ -127,6 +139,7 @@ async function chooseFromProfileMenu(name: string) {
 beforeEach(() => {
 	vi.clearAllMocks();
 	getProfileMock.mockResolvedValue(fullProfile(LOADED));
+	runningOn("windows");
 });
 
 afterEach(cleanup);
@@ -146,9 +159,11 @@ describe("ProfilePane failures", () => {
 		]);
 		expect(heading(section)).toBe("Peer, 27");
 		expect(
-			screen.getByRole("button", { name: "Retry", hidden: true }),
+			screen.getByRole("button", { name: "Try again", hidden: true }),
 		).not.toBeNull();
-		expect(screen.queryByText("Couldn't reach the server")).toBeNull();
+		expect(
+			screen.queryByText("Couldn’t get a response from Grindr"),
+		).toBeNull();
 	});
 
 	it("loads the profile again from the retry control", async () => {
@@ -156,12 +171,14 @@ describe("ProfilePane failures", () => {
 		const { section } = renderPane({ active: true, row: gridRow() });
 		await flush();
 
-		await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Try again" }),
+		);
 		await flush();
 
 		expect(getProfileMock).toHaveBeenCalledTimes(2);
 		expect(heading(section)).toBe("Loaded, 30");
-		expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 	});
 
 	it("shows the full error screen for a failed load with no grid row", async () => {
@@ -169,7 +186,9 @@ describe("ProfilePane failures", () => {
 		const { section } = renderPane({ active: true, row: null });
 		await flush();
 
-		expect(screen.getByText("Couldn't reach the server")).not.toBeNull();
+		expect(
+			screen.getByText("Couldn’t get a response from Grindr"),
+		).not.toBeNull();
 		expect(headingElement(section)).toBeNull();
 		expect(section.querySelector(".carousel")).toBeNull();
 	});
@@ -179,7 +198,7 @@ describe("ProfilePane failures", () => {
 		const { section } = renderPane({ active: true, row: gridRow() });
 		await flush();
 
-		expect(screen.getByText("You hid this profile.")).not.toBeNull();
+		expect(screen.getByText("You have hidden this user")).not.toBeNull();
 		expect(section.querySelector("img")).toBeNull();
 		expect(headingElement(section)).toBeNull();
 	});
@@ -232,15 +251,63 @@ describe("ProfilePane loading", () => {
 		const { section } = renderPane({ active: true, row: null });
 		await tick();
 
-		const photoSlot = section.querySelector("main")!.firstElementChild!;
+		const photoRow = section.querySelector(PHOTO_ROW)!;
 		expect(headingElement(section)).toBeNull();
 		expect(section.querySelector(".carousel")).toBeNull();
-		expect(photoSlot.getAttribute("data-slot")).toBe("skeleton");
+		expect(photoRow.firstElementChild!.getAttribute("data-slot")).toBe(
+			"skeleton",
+		);
 		expect(
-			photoSlot.nextElementSibling!.querySelector(
+			photoRow.nextElementSibling!.querySelector(
 				'[data-slot="skeleton"]',
 			),
 		).not.toBeNull();
+	});
+});
+
+describe("ProfilePane photo row", () => {
+	it.each([
+		{ hero: "several photos", mediaHashes: [ROW_HASH, SECOND_HASH] },
+		{ hero: "one photo", mediaHashes: [ROW_HASH] },
+		{ hero: "no photos", mediaHashes: [] },
+	])(
+		"keeps a pull anywhere across the row of $hero from refreshing or moving the profile",
+		async ({ mediaHashes }) => {
+			runningOn("ios");
+			getProfileMock.mockResolvedValue(
+				fullProfile({ ...LOADED, mediaHashes }),
+			);
+			const { section } = renderPane({ active: true, row: gridRow() });
+			await flush();
+
+			const photoRow = section.querySelector(PHOTO_ROW)!;
+			expect(photoRow.querySelectorAll(".carousel img")).toHaveLength(
+				mediaHashes.length,
+			);
+			expect(photoRow.hasAttribute("data-refresh-no-pull")).toBe(true);
+			expect(heldPull(photoRow)).toBe(true);
+		},
+	);
+
+	it("keeps a pull anywhere across the row of the loading photo from refreshing or moving the profile", async () => {
+		runningOn("android");
+		getProfileMock.mockReturnValueOnce(new Promise(() => {}));
+		const { section } = renderPane({ active: true, row: null });
+		await tick();
+
+		const photoRow = section.querySelector(PHOTO_ROW)!;
+		expect(photoRow.firstElementChild!.getAttribute("data-slot")).toBe(
+			"skeleton",
+		);
+		expect(photoRow.hasAttribute("data-refresh-no-pull")).toBe(true);
+		expect(heldPull(photoRow)).toBe(true);
+	});
+
+	it("lets a drag across the photo row move the profile as usual on desktop", async () => {
+		const { section } = renderPane({ active: true, row: gridRow() });
+		await flush();
+
+		expect(heldPull(section.querySelector(PHOTO_ROW)!)).toBe(false);
 	});
 });
 
@@ -260,6 +327,21 @@ describe("ProfilePane profile actions", () => {
 				.getByRole("link", { name: "Edit profile" })
 				.getAttribute("href"),
 		).toBe("/settings/profile");
+	});
+
+	it("copies our own profile ID from the profile menu while it loads", async () => {
+		getProfileMock.mockReturnValueOnce(new Promise(() => {}));
+		renderPane({ active: true, row: null, profileId: OUR_ID });
+		await tick();
+
+		await chooseFromProfileMenu("Copy profile ID");
+
+		await vi.waitFor(() => {
+			expect(writeTextMock).toHaveBeenCalledExactlyOnceWith(
+				String(OUR_ID),
+			);
+		});
+		expect(showErrorToastMock).not.toHaveBeenCalled();
 	});
 
 	it("keeps the same Edit profile link when our own profile loads", async () => {
@@ -297,7 +379,9 @@ describe("ProfilePane profile actions", () => {
 		await flush();
 		const failedLink = screen.getByRole("link", { name: "Edit profile" });
 
-		await fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Try again" }),
+		);
 		await flush();
 
 		expect(heading(section)).toBe("Me, 30");
@@ -311,9 +395,11 @@ describe("ProfilePane profile actions", () => {
 		renderPane({ active: true, row: null, profileId: OUR_ID });
 		await flush();
 
-		expect(screen.getByText("Couldn't reach the server")).not.toBeNull();
 		expect(
-			screen.queryByRole("navigation", { name: "Profile actions" }),
+			screen.getByText("Couldn’t get a response from Grindr"),
+		).not.toBeNull();
+		expect(
+			screen.queryByRole("navigation", { name: "Profile Actions" }),
 		).toBeNull();
 	});
 
@@ -331,20 +417,34 @@ describe("ProfilePane profile actions", () => {
 		expect(controls.indexOf(note)).toBeLessThan(controls.indexOf(menu));
 	});
 
+	it("keeps a pull on a favorite's note from refreshing or moving the profile", async () => {
+		runningOn("android");
+		const favorite = { ...fullProfile(LOADED), isFavorite: true };
+		getProfileMock.mockResolvedValue(favorite);
+		const { profileState } = renderPane({ active: true, row: gridRow() });
+		await flush();
+		profileState.setNote({ notes: "Met at the gym", phoneNumber: "" });
+		await tick();
+
+		const note = screen.getByRole("button", { name: "Met at the gym" });
+		expect(note.hasAttribute("data-refresh-no-pull")).toBe(true);
+		expect(heldPull(within(note).getByText("Met at the gym"))).toBe(true);
+	});
+
 	it("holds someone else's profile actions back until the profile loads", async () => {
 		const loaded = Promise.withResolvers<Profile>();
 		getProfileMock.mockReturnValueOnce(loaded.promise);
 		renderPane({ active: true, row: gridRow() });
 		await tick();
 		expect(
-			screen.queryByRole("navigation", { name: "Profile actions" }),
+			screen.queryByRole("navigation", { name: "Profile Actions" }),
 		).toBeNull();
 
 		loaded.resolve(fullProfile(LOADED));
 		await flush();
 
 		const actions = within(
-			screen.getByRole("navigation", { name: "Profile actions" }),
+			screen.getByRole("navigation", { name: "Profile Actions" }),
 		);
 		expect(
 			actions.getByRole("switch", { name: "Add to favorites" }),
@@ -364,13 +464,13 @@ describe("ProfilePane hiding and blocking", () => {
 		const { section } = renderPane({ active: true, row: gridRow() });
 		await flush();
 
-		await chooseFromProfileMenu("Hide profile");
+		await chooseFromProfileMenu("Hide user");
 
 		expect(hideUserMock).toHaveBeenCalledExactlyOnceWith({
 			profileId: PROFILE_ID,
 		});
 		expect(
-			within(section).getByText("You hid this profile."),
+			within(section).getByText("You have hidden this user"),
 		).not.toBeNull();
 		expect(button("Unhide").disabled).toBe(true);
 
@@ -385,17 +485,19 @@ describe("ProfilePane hiding and blocking", () => {
 		const hide = pendingRequest(hideUserMock);
 		const { section } = renderPane({ active: true, row: gridRow() });
 		await flush();
-		await chooseFromProfileMenu("Hide profile");
+		await chooseFromProfileMenu("Hide user");
 		const rejection = new Error("offline");
 
 		hide.reject(rejection);
 		await flush();
 
-		expect(within(section).queryByText("You hid this profile.")).toBeNull();
+		expect(
+			within(section).queryByText("You have hidden this user"),
+		).toBeNull();
 		expect(heading(section)).toBe("Loaded, 30");
 		expect(button("Profile menu").disabled).toBe(false);
 		expect(showErrorToastMock).toHaveBeenCalledExactlyOnceWith({
-			label: "Failed to hide user",
+			label: "Couldn’t hide",
 			error: rejection,
 		});
 		expect(getProfileMock).toHaveBeenCalledOnce();
@@ -406,10 +508,10 @@ describe("ProfilePane hiding and blocking", () => {
 		const { section } = renderPane({ active: true, row: gridRow() });
 		await flush();
 
-		await chooseFromProfileMenu("Block profile");
+		await chooseFromProfileMenu("Block user");
 
 		expect(
-			within(section).getByText("You have blocked this profile."),
+			within(section).getByText("You have blocked this user"),
 		).not.toBeNull();
 		expect(button("Unblock").disabled).toBe(false);
 
@@ -419,7 +521,7 @@ describe("ProfilePane hiding and blocking", () => {
 
 		expect(heading(section)).toBe("Loaded, 30");
 		expect(showErrorToastMock).toHaveBeenCalledExactlyOnceWith({
-			label: "Failed to block user",
+			label: "Couldn’t block",
 			error: rejection,
 		});
 	});
@@ -429,7 +531,7 @@ describe("ProfilePane hiding and blocking", () => {
 		const unblock = pendingRequest(unblockUserMock);
 		const { section } = renderPane({ active: true, row: gridRow() });
 		await flush();
-		await chooseFromProfileMenu("Block profile");
+		await chooseFromProfileMenu("Block user");
 
 		await fireEvent.click(button("Unblock"));
 		await flush();
@@ -459,14 +561,14 @@ describe("ProfilePane hiding and blocking", () => {
 		const { section } = renderPane({ active: true, row: gridRow() });
 		await flush();
 
-		await chooseFromProfileMenu("Block profile");
+		await chooseFromProfileMenu("Block user");
 		await flush();
 
 		expect(blockUserMock).toHaveBeenCalledExactlyOnceWith({
 			profileId: PROFILE_ID,
 		});
 		expect(
-			within(section).getByText("You have blocked this profile."),
+			within(section).getByText("You have blocked this user"),
 		).not.toBeNull();
 	});
 
@@ -475,7 +577,7 @@ describe("ProfilePane hiding and blocking", () => {
 		const unhide = pendingRequest(unhideUserMock);
 		const { section } = renderPane({ active: true, row: gridRow() });
 		await flush();
-		await chooseFromProfileMenu("Hide profile");
+		await chooseFromProfileMenu("Hide user");
 		await flush();
 
 		await fireEvent.click(button("Unhide"));
@@ -500,7 +602,7 @@ describe("ProfilePane hiding and blocking", () => {
 
 		await fireEvent.click(button("Unblock"));
 
-		expect(screen.queryByText("You have blocked this profile.")).toBeNull();
+		expect(screen.queryByText("You have blocked this user")).toBeNull();
 		expect(getProfileMock).toHaveBeenCalledOnce();
 
 		unblock.resolve();
@@ -525,9 +627,52 @@ describe("ProfilePane hiding and blocking", () => {
 
 		expect(button("Unblock").disabled).toBe(false);
 		expect(showErrorToastMock).toHaveBeenCalledExactlyOnceWith({
-			label: "Failed to unblock user",
+			label: "Couldn’t unblock",
 			error: rejection,
 		});
 		expect(getProfileMock).toHaveBeenCalledOnce();
+	});
+});
+
+describe("ProfilePane window title", () => {
+	beforeEach(() => {
+		document.title = "Previous Page";
+	});
+
+	it("names the person from the grid row, then from the loaded profile", async () => {
+		const response = Promise.withResolvers<Profile>();
+		getProfileMock.mockReturnValueOnce(response.promise);
+		renderPane({ active: true, row: gridRow() });
+		await tick();
+
+		expect(document.title).toBe("Peer — Open Grind");
+
+		response.resolve(fullProfile(LOADED));
+		await flush();
+
+		expect(document.title).toBe("Loaded — Open Grind");
+	});
+
+	it("falls back to Profile while a pane without a row loads", async () => {
+		getProfileMock.mockReturnValueOnce(new Promise(() => {}));
+		renderPane({ active: true, row: null });
+		await tick();
+
+		expect(document.title).toBe("Profile — Open Grind");
+	});
+
+	it("leaves out the name of a hidden user", async () => {
+		getProfileMock.mockRejectedValue(new HiddenProfileError());
+		renderPane({ active: true, row: gridRow() });
+		await flush();
+
+		expect(document.title).toBe("Profile — Open Grind");
+	});
+
+	it("leaves the title to the active pane", async () => {
+		renderPane({ active: false, row: gridRow() });
+		await flush();
+
+		expect(document.title).toBe("Previous Page");
 	});
 });

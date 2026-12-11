@@ -9,6 +9,7 @@
 	import { Label } from "#lib/components/ui/label/index.ts";
 	import * as ResponsiveDialog from "#lib/components/ui/responsive-dialog/index.ts";
 	import { Switch } from "#lib/components/ui/switch/index.ts";
+	import { t } from "#lib/i18n/index.ts";
 	import { autoLocation } from "#lib/location/auto-location.ts";
 	import { reportLocationFailure } from "#lib/location/location-feedback.ts";
 	import { locationRequest } from "#lib/location/location-request.svelte.ts";
@@ -85,7 +86,9 @@
 	/>
 {/snippet}
 {#snippet saveButton()}
-	<Button type="submit" disabled={!pinPos} onclick={onSubmitPin}>Save</Button>
+	<Button type="submit" disabled={!pinPos} onclick={onSubmitPin}>
+		{t("common.actions.save")}
+	</Button>
 {/snippet}
 {#snippet trackGpsAutomaticallySwitcher(opts?: {
 	class: import("svelte/elements").ClassValue;
@@ -94,12 +97,15 @@
 		<Switch
 			id="track-gps-automatically"
 			disabled={!preferencesLoaded()}
+			data-autofocus={autoUpdateLocation || undefined}
 			bind:checked={
 				() => autoUpdateLocation,
 				(newValue: boolean) => void setAutoUpdateLocation(newValue)
 			}
 		/>
-		<span class="truncate py-1">Update automatically using GPS</span>
+		<span class="truncate py-1">
+			{t("browse.locationChooser.autoUpdate")}
+		</span>
 	</Label>
 {/snippet}
 <ResponsiveDialog.Root bind:open>
@@ -108,11 +114,14 @@
 			class="flex flex-col"
 			dialogClass="h-[calc(var(--screen-safe)-4rem)] sm:max-w-200"
 			drawerClass="mt-0! mb-(--safe-area-bottom) h-full!"
+			data-autofocus
 		>
 			<ResponsiveDialog.Header class="sr-only">
-				<ResponsiveDialog.Title>Choose location</ResponsiveDialog.Title>
+				<ResponsiveDialog.Title>
+					{t("browse.locationChooser.a11y.title")}
+				</ResponsiveDialog.Title>
 				<ResponsiveDialog.Description>
-					Drag the map to place the pin where you want to browse from.
+					{t("browse.locationChooser.a11y.description")}
 				</ResponsiveDialog.Description>
 			</ResponsiveDialog.Header>
 			<div

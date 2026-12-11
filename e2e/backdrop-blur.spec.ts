@@ -9,7 +9,7 @@ const LOW_BAR_GAP_PX = 12;
 test.describe.configure({ timeout: 240_000 });
 
 async function openWithBlurReady(page: Page, route: string) {
-	await installTauriShim(page);
+	await installTauriShim(page, { platform: "macos" });
 	await page.goto(route);
 	await expect(page.locator("html")).toHaveAttribute(
 		"data-backdrop-blur",
@@ -142,7 +142,7 @@ test("low lifts the profile chat bar off the navbar by the bar gap", async ({
 }) => {
 	await openWithBlurReady(page, "/profile/100001");
 	await expectLowLiftsOffNavbar(
-		page.getByRole("navigation", { name: "Chat and tap" }),
+		page.getByRole("navigation", { name: "Chat and Tap" }),
 	);
 });
 
@@ -171,7 +171,7 @@ test("low lifts the save changes bar off the navbar by the bar gap", async ({
 test("the settings slider restyles the app without a reload", async ({
 	page,
 }) => {
-	await openWithBlurReady(page, "/settings/app");
+	await openWithBlurReady(page, "/settings/app/display");
 
 	const slider = page.getByRole("slider", { name: "Background blur" });
 	await expect(slider).toHaveAttribute("aria-valuetext", "Full");
@@ -189,7 +189,7 @@ test("the settings slider restyles the app without a reload", async ({
 });
 
 test("every step label sits on its own thumb position", async ({ page }) => {
-	await openWithBlurReady(page, "/settings/app");
+	await openWithBlurReady(page, "/settings/app/display");
 
 	const slider = page.getByRole("slider", { name: "Background blur" });
 	const lastStep = Number(await slider.getAttribute("aria-valuemax"));

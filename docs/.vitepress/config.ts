@@ -27,6 +27,7 @@ const staticPages: StaticSidebarPages = {
 					link: "/grindr-api/websocket/notification-event",
 				},
 				{ text: "Commands", link: "/grindr-api/websocket/commands" },
+				{ text: "Roger stream", link: "/grindr-api/websocket/roger" },
 			],
 		},
 		{ text: "Push Notifications", link: "/grindr-api/push-notifications" },
@@ -55,8 +56,10 @@ const guidesSidebar: DefaultTheme.SidebarItem[] = [
 				text: "Sign in with Facebook",
 				link: "/guides/sign-in-with-facebook",
 			},
+			{ text: "reCAPTCHA helper", link: "/guides/recaptcha-helper" },
 			{ text: "Video codecs on Linux", link: "/guides/codecs" },
 			{ text: "Notifications", link: "/guides/notifications" },
+			{ text: "push.opengrind.org", link: "/guides/push-service" },
 			{
 				text: "Blocking and hiding",
 				link: "/guides/blocking-and-hiding-profiles",

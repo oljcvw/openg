@@ -1,11 +1,14 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 
 import { asAppError } from "#lib/api/methods.ts";
-import { isAndroidPlatform, isDesktopPlatform } from "#lib/platform/os.ts";
+import { currentPlatform } from "#lib/platform/os.ts";
 import { FCM_COMPONENT } from "#lib/updates/components.ts";
 import { getInstalledVersion } from "#lib/updates/index.ts";
+import { deliversDirectlyOnIos } from "./ios-delivery.svelte";
 import {
 	type Announcement,
+	type FastSource,
+	fastSourceSchema,
 	type NotificationMode,
 	notificationModeSchema,
 	type NotificationPermission,
@@ -15,18 +18,32 @@ import {
 	pushCategorySchema,
 	type PushErrorReason,
 	pushErrorSchema,
+	type PushServer,
+	pushServerSchema,
 	type PushSignal,
 	pushSignalSchema,
 	type PushToken,
 	pushTokenSchema,
+	type RelayStatus,
+	relayStatusSchema,
 	shownConversationsSchema,
 	TAP_TAG_PREFIX,
 } from "./types";
 
 export * from "./types";
 
+const UNPAIRED: RelayStatus = { paired: false, broken: null, stopped: null };
+
 export function pushAvailableHere(): boolean {
-	return isAndroidPlatform() || isDesktopPlatform();
+	switch (currentPlatform()) {
+		case "android":
+		case "linux":
+		case "macos":
+		case "windows":
+			return true;
+		case "ios":
+			return deliversDirectlyOnIos();
+	}
 }
 
 export function pushErrorReason(error: unknown): PushErrorReason | null {
@@ -86,6 +103,77 @@ export async function setMode(mode: NotificationMode): Promise<void> {
 
 export async function inFastMode(): Promise<boolean> {
 	return (await currentMode().catch(() => "slow")) === "fast";
+}
+
+export async function currentFastSource(): Promise<FastSource | null> {
+	return (
+		fastSourceSchema.nullish().parse(await invoke("push_fast_source")) ??
+		null
+	);
+}
+
+export async function setFastSource(source: FastSource): Promise<void> {
+	await invoke("push_set_fast_source", { source });
+}
+
+export async function playServicesAvailable(): Promise<boolean> {
+	return (await invoke<boolean | null>("push_play_services")) === true;
+}
+
+export function fastModeOptions(): FastSource[] {
+	switch (currentPlatform()) {
+		case "android":
+			return ["addon", "relay"];
+		case "ios":
+			return deliversDirectlyOnIos() ? ["relay"] : [];
+		case "linux":
+		case "macos":
+		case "windows":
+			return [];
+	}
+}
+
+export async function pushServer(): Promise<PushServer> {
+	return pushServerSchema.parse(await invoke("push_server"));
+}
+
+export async function enableRelay(): Promise<void> {
+	await invoke("push_relay_enable");
+}
+
+export async function registerRelay(): Promise<void> {
+	await invoke("push_relay_register");
+}
+
+export async function unregisterRelay(): Promise<void> {
+	await invoke("push_relay_unregister");
+}
+
+export async function cancelRelaySetup(): Promise<void> {
+	await invoke("push_relay_cancel");
+}
+
+export async function forgetRelay(): Promise<void> {
+	await invoke("push_relay_forget");
+}
+
+export async function dropRelayOrphans(): Promise<void> {
+	await invoke("push_relay_drop_orphans");
+}
+
+export async function relayStatus(): Promise<RelayStatus> {
+	return (
+		relayStatusSchema.nullish().parse(await invoke("push_relay_status")) ??
+		UNPAIRED
+	);
+}
+
+export async function maintainRelay(): Promise<RelayStatus> {
+	return (
+		relayStatusSchema
+			.nullish()
+			.parse(await invoke("push_relay_maintain")) ?? UNPAIRED
+	);
 }
 
 export async function fcmServiceInstalled(): Promise<boolean> {

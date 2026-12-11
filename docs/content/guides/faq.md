@@ -10,7 +10,13 @@ title: "FAQ"
 
 ::: details How to download Open Grind APK?
 
-**Follow instructions at [https://opengrind.org/download](/guides/download)**, or install it from [Google Play](https://play.google.com/store/apps/details?id=org.opengrind). Do not download apk files outside of the official pages. If you're an advanced technical user, consider [building Open Grind](https://git.opengrind.org/open-grind/open-grind/src/branch/main/BUILDING.md#build-open-grind) yourself on your computer.
+**Follow instructions at [https://opengrind.org/download](/guides/download)**, or install it from [Google Play](https://play.google.com/store/apps/details?id=org.opengrind) or [F-Droid](https://f-droid.org/packages/org.opengrind/). Do not download apk files outside of the official pages. If you're an advanced technical user, consider [building Open Grind](https://git.opengrind.org/open-grind/open-grind/src/branch/main/BUILDING.md#build-open-grind) yourself on your computer.
+
+:::
+
+::: details Is Open Grind available on iPhone?
+
+Yes, on iPhone with iOS 16.4 or later. Install the beta from TestFlight or sideload the IPA, see [Download → iOS](/guides/download#ios). There is no iPad build, and notifications aren't supported on iOS yet.
 
 :::
 
@@ -51,7 +57,7 @@ The only indirect counters are:
 
 Open Grind has opt-in auto-updater that sends an anonymous request to git.opengrind.org. These requests are not logged or analyzed. Installs through the auto-updater (including add-on installs) are counted towards the download count on Releases pages.
 
-Open Grind installed from F-Droid, Google Play or .deb never updates itself, and updates are managed by your package manager or app store.
+Open Grind installed from F-Droid, Google Play or .deb never updates itself, and updates are managed by your package manager or app store. Open Grind on iOS doesn't update itself either.
 
 **As of October 2nd, 2026, the estimated number of users is ~61 000 based on the downloads counter.**
 

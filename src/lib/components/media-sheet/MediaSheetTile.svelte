@@ -1,8 +1,11 @@
 <script lang="ts">
 	import type { Snippet } from "svelte";
+	import type { Attachment } from "svelte/attachments";
 
 	import MediaImage from "#lib/components/shared/MediaImage.svelte";
 	import VideoPreview from "#lib/components/shared/VideoPreview.svelte";
+	import { formatInteger } from "#lib/i18n/format.ts";
+	import { t } from "#lib/i18n/index.ts";
 	import { longPressHandlers } from "#lib/util/long-press.ts";
 	import MediaTileOverlay from "./MediaTileOverlay.svelte";
 
@@ -14,6 +17,7 @@
 		clickable,
 		busy = false,
 		lifted = false,
+		attach,
 		onclick,
 		onMenu,
 		overlay,
@@ -25,12 +29,20 @@
 		clickable: boolean;
 		busy?: boolean;
 		lifted?: boolean;
+		attach?: Attachment<HTMLElement>;
 		onclick: () => void;
 		onMenu?: (tile: HTMLButtonElement) => void;
 		overlay?: Snippet;
 	} = $props();
 
-	const label = $derived(`${video ? "Video" : "Photo"} ${index + 1}`);
+	const label = $derived(
+		t(
+			video
+				? "media.sheet.tile.a11y.video"
+				: "media.sheet.tile.a11y.photo",
+			{ position: formatInteger(index + 1) },
+		),
+	);
 
 	let tile = $state<HTMLButtonElement | null>(null);
 	let pressedHere = false;
@@ -51,6 +63,7 @@
 
 <button
 	bind:this={tile}
+	{@attach attach}
 	type="button"
 	data-slot="media-tile"
 	data-vaul-no-drag={lifted ? "" : undefined}

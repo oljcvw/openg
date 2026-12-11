@@ -95,6 +95,15 @@ On macOS wry runs its drag code even when the app disables its drag-drop handler
 
 Not a backport: wry 0.57.0 still has both. **Keep it.**
 
+wry answers a page's `getUserMedia` by granting it on Apple and by asking for the app's own permission on Android, so declaring the microphone for voice messages would hand it to page JavaScript and to the external sign-in pages. Windows and Linux refuse in `src/voice/page_microphone.rs`.
+
+| File                                          | Change                                                             |
+| --------------------------------------------- | ------------------------------------------------------------------ |
+| `android/kotlin/RustWebChromeClient.kt`       | Deny a request for the microphone or the camera without prompting. |
+| `wkwebview/class/wry_web_view_ui_delegate.rs` | Deny instead of granting.                                          |
+
+Not upstreamable: other apps want the grant. **Keep it.**
+
 ## tauri-codegen
 
 Embedded assets and CSP hashes are emitted in hash-map and `readdir` order. The patch sorts both.
@@ -115,6 +124,15 @@ Embedded assets and CSP hashes are emitted in hash-map and `readdir` order. The 
 
 Backport of [tauri#16220](https://github.com/tauri-apps/tauri/pull/16220). **Delete when a tauri release ships `app > androidHostname`**, and move the host into `tauri.conf.json`. Until then these four crates, wry and tauri-codegen move together: tauri-codegen 2.7 already requires tauri-utils 2.10.
 
+`app > iosHostname` serves the iOS app from `tauri://<host>` instead of `tauri://localhost`, so the page host matches the Android origin and the associated domain. WKWebView refuses scheme handlers for `https`, so only the host changes.
+
+| Crate         | Change                                                                                                    |
+| ------------- | --------------------------------------------------------------------------------------------------------- |
+| `tauri-utils` | `AppConfig::ios_hostname`, validated as `AndroidHostname`.                                                |
+| `tauri`       | Move `tauri://localhost` URLs to the host, serve assets from it and trust only that exact origin for IPC. |
+
+Not a backport. **Keep it when the `app > androidHostname` hunks are deleted.**
+
 ## tauri-plugin-geolocation
 
 `play-services-location` put four proprietary Play Services AARs into the APK, and the plugin returned no fix at all without Play Services.
@@ -128,3 +146,54 @@ Backport of [tauri#16220](https://github.com/tauri-apps/tauri/pull/16220). **Del
 Accuracy and time to first fix are worse where Play Services exists, since the platform API does no sensor fusion.
 
 **Delete when upstream drops `play-services-location`.** [plugins-workspace#3377](https://github.com/tauri-apps/plugins-workspace/pull/3377) does not: it keeps the dependency and the GMS-first path, and needs API 31.
+
+On iOS the plugin reported `location` as granted with Precise Location off, so the app took fixes that are off by kilometers. It also failed a request on the first `kCLErrorLocationUnknown`, which is transient, and answered every earlier request again on each new fix.
+
+| File                                  | Change                                                                                                                              |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `ios/Sources/GeolocationPlugin.swift` | Report `location` as denied and `coarseLocation` as granted under reduced accuracy, as Android does without `ACCESS_FINE_LOCATION`. |
+| `ios/Sources/GeolocationPlugin.swift` | Retry `requestLocation` every second through `kCLErrorLocationUnknown`, and reject a position request after 15 s.                   |
+| `ios/Sources/GeolocationPlugin.swift` | Drop a position request once it is answered.                                                                                        |
+| `ios/Sources/GeolocationPlugin.swift` | Reject with the code `denied`, `disabled` (Location Services off or restricted), `timeout` or `failed`.                             |
+| `ios/Sources/GeolocationPlugin.swift` | Queue requests on the main thread, where the location delegate reads them.                                                          |
+
+Not a backport. **Keep it.**
+
+## tao
+
+UIKit asks the app delegate for a scene configuration, and tao answers with a pointer to an object it frees on return. Release iOS builds crash at launch once `Info.ios.plist` declares a scene manifest, which the iOS 27 SDK requires.
+
+| File                            | Change                                                                        |
+| ------------------------------- | ----------------------------------------------------------------------------- |
+| `src/platform_impl/ios/view.rs` | Return the configuration autoreleased, not a pointer to a dropped `Retained`. |
+
+Backport of [tao#1245](https://github.com/tauri-apps/tao/pull/1245), requested for 0.35 in [tao#1340](https://github.com/tauri-apps/tao/issues/1340). **Delete when tauri-runtime-wry accepts a tao that has it**: 0.37 does, tauri-runtime-wry 2.11 requires 0.35.
+
+On iOS tao never reports a dropped window as destroyed, so Tauri keeps its label and opening another window with that label fails until the app restarts.
+
+| File                              | Change                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------- |
+| `src/platform_impl/ios/window.rs` | Emit `WindowEvent::Destroyed` when a window is dropped, as tao does on desktop. |
+| `Cargo.toml`                      | Allow warnings, since a path dependency gets no `--cap-lints allow`.            |
+
+Not a backport: tao 0.37 still drops iOS windows silently. **Keep it.**
+
+tao's iOS app delegate has no remote notification methods, so APNs tokens and background pushes never reach the app. UIKit can cache which delegate methods exist, so they are added when the class is registered, not at runtime.
+
+| File                                           | Change                                                                                                                                                          |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/platform_impl/ios/view.rs`                | Register the token, registration failure and background push methods on the app delegate.                                                                       |
+| `src/platform_impl/ios/remote_notification.rs` | Forward them to the handler the app sets. Until it is set, keep the latest token or failure and hold background pushes, finishing each with no data after 25 s. |
+| `src/platform/ios.rs`                          | `RemoteNotification` and `set_remote_notification_handler`.                                                                                                     |
+
+Not a backport. **Keep it.**
+
+In scene mode tao drops the URLs that open the app on a cold start, and it gives the running app only a parsed `url::Url`. The app reads `opengrind://` links exactly as they were sent.
+
+| File                                | Change                                                                                                 |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `src/platform_impl/ios/scene.rs`    | Pass `connectionOptions.URLContexts` and `scene:openURLContexts:` on, next to tao's own `Opened` event. |
+| `src/platform_impl/ios/open_url.rs` | Hand each `absoluteString` to the handler the app sets, and queue the URLs that arrive before it.      |
+| `src/platform/ios.rs`               | `set_open_url_handler`.                                                                                |
+
+Not a backport. **Keep it.**

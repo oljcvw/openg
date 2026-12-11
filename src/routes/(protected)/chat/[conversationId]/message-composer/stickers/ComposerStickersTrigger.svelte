@@ -2,6 +2,7 @@
 	import StickerIcon from "phosphor-svelte/lib/StickerIcon";
 
 	import ComposerButton from "#lib/components/shared/ComposerButton.svelte";
+	import { t } from "#lib/i18n/index.ts";
 	import { getMessageComposerContext } from "../message-composer-context.svelte";
 
 	let {
@@ -14,8 +15,8 @@
 
 <ComposerButton
 	bind:ref
-	class="left-0 rounded-s-composer ps-2.75 pe-1.5"
-	aria-label="GIFs and stickers"
+	class="focus-ring-icon inset-s-0 rounded-s-composer ps-(--icon-start) pe-1.5 [--icon-size:--spacing(5.5)] [--icon-start:--spacing(2.75)]"
+	aria-label={t("chat.composer.stickers.a11y.open")}
 	onclick={onClick}
 	{disabled}
 >

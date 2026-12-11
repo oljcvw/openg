@@ -81,6 +81,7 @@ const OLDEST_DAY_START = new Date(OLDEST_TIMESTAMP).setHours(0, 0, 0, 0);
 const revert = vi.fn();
 const renewMediaMock = vi.fn(() => Promise.resolve());
 const remove = vi.fn(() => ({ revert: vi.fn() }));
+const resendable = vi.fn<(messageId: string) => (() => void) | undefined>();
 
 const paywall = () =>
 	new ApiError({
@@ -125,6 +126,7 @@ function conversationWith(messages: OptimisticMessage[]) {
 		messages,
 		markMessageAsUnsent: vi.fn(() => ({ revert })),
 		remove,
+		resendable,
 		reactTo: vi.fn(),
 		reportRead: vi.fn(),
 		setReplyTo: vi.fn(),
@@ -392,7 +394,9 @@ describe("MessagesList media renewal", () => {
 describe("MessagesList actions", () => {
 	it("deletes a sent message on the server", async () => {
 		const { onDelete } = renderOwnMessage();
-		await (onDelete as () => Promise<void>)();
+		await (
+			onDelete as (handoff: { fromKeyboard: boolean }) => Promise<void>
+		)({ fromKeyboard: false });
 
 		expect(remove).toHaveBeenCalledWith(MESSAGE_ID);
 		expect(deleteMessageForMeMock).toHaveBeenCalledWith({
@@ -403,7 +407,9 @@ describe("MessagesList actions", () => {
 
 	it("deletes a message that failed to send without asking the server", async () => {
 		const { onDelete } = renderOwnMessage({ status: "error" });
-		await (onDelete as () => Promise<void>)();
+		await (
+			onDelete as (handoff: { fromKeyboard: boolean }) => Promise<void>
+		)({ fromKeyboard: false });
 
 		expect(remove).toHaveBeenCalledWith(MESSAGE_ID);
 		expect(deleteMessageForMeMock).not.toHaveBeenCalled();
@@ -414,10 +420,12 @@ describe("MessagesList actions", () => {
 		deleteMessageForMeMock.mockRejectedValueOnce(new Error("offline"));
 
 		const { onDelete } = renderOwnMessage();
-		await (onDelete as () => Promise<void>)();
+		await (
+			onDelete as (handoff: { fromKeyboard: boolean }) => Promise<void>
+		)({ fromKeyboard: false });
 
 		expect(showErrorToastMock).toHaveBeenCalledWith(
-			expect.objectContaining({ label: "Failed to delete message" }),
+			expect.objectContaining({ label: "Couldn’t delete message" }),
 		);
 		expect(remove.mock.results[0]!.value.revert).toHaveBeenCalledOnce();
 	});
@@ -432,10 +440,20 @@ describe("MessagesList actions", () => {
 	it("offers no unsend for a message that failed to send", () => {
 		expect(renderOwnMessage({ status: "error" }).onUnsend).toBeUndefined();
 	});
+
+	it("hands a message the conversation's way to send it again", () => {
+		const retry = vi.fn();
+		resendable.mockReturnValueOnce(retry);
+
+		const { onRetry } = renderOwnMessage({ status: "error" });
+
+		expect(resendable).toHaveBeenCalledWith(MESSAGE_ID);
+		expect(onRetry).toBe(retry);
+	});
 });
 
 describe("MessagesList unsend", () => {
-	const UNSEND_REASON = "Unsending a message requires a Grindr subscription.";
+	const UNSEND_REASON = "chat.conversation.bypassReason.unsend";
 
 	const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -536,7 +554,7 @@ describe("MessagesList unsend", () => {
 		await vi.waitFor(() => expect(showErrorToastMock).toHaveBeenCalled());
 
 		expect(showErrorToastMock).toHaveBeenCalledExactlyOnceWith({
-			label: "Failed to unsend message",
+			label: "Couldn’t unsend message",
 			error: failure,
 		});
 		expect(offerBypassMock).not.toHaveBeenCalled();

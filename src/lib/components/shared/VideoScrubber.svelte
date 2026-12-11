@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { SvelteMediaTimeRange } from "svelte/elements";
 
+	import { t } from "#lib/i18n/index.ts";
 	import { formatMediaDuration } from "#lib/util/format-time.ts";
 
 	const STEP_SECONDS = 5;
@@ -76,12 +77,12 @@
 	bind:this={track}
 	role="slider"
 	tabindex="0"
-	aria-label="Seek"
+	aria-label={t("media.videoScrubber.a11y.seek")}
 	aria-valuemin={0}
 	aria-valuemax={duration}
 	aria-valuenow={currentTime}
 	aria-valuetext={formatMediaDuration(currentTime)}
-	class="relative flex h-8 min-w-16 grow cursor-pointer touch-none items-center outline-hidden [--thumb-width:1.5rem]"
+	class="relative flex h-8 min-w-16 grow cursor-pointer touch-none items-center rounded-full [--thumb-width:1.5rem]"
 	onpointerdown={grab}
 	onpointermove={(event) => scrubbing && seekToPointer(event)}
 	onpointerup={release}

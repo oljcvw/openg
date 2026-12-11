@@ -1,105 +1,137 @@
 <script lang="ts">
+	import RadioMark from "#lib/components/shared/RadioMark.svelte";
 	import { Badge } from "#lib/components/ui/badge/index.ts";
 	import * as Item from "#lib/components/ui/item/index.ts";
-	import * as RadioGroup from "#lib/components/ui/radio-group/index.ts";
 	import { Spinner } from "#lib/components/ui/spinner/index.ts";
-	import { selectNotificationMode } from "#lib/push/delivery.svelte.ts";
-	import { notificationSettings } from "#lib/push/notification-state.svelte.ts";
+	import { type PlainMessageKey, t } from "#lib/i18n/index.ts";
+	import { currentPlatform } from "#lib/platform/os.ts";
+	import { selectDelivery } from "#lib/push/delivery.svelte.ts";
+	import { fastModeOptions } from "#lib/push/index.ts";
+	import {
+		notificationSettings,
+		offersSlowMode,
+	} from "#lib/push/notification-state.svelte.ts";
+	import { RovingFocusState } from "#lib/util/roving-focus-state.svelte.ts";
 	import { cn } from "#lib/util/utils.ts";
-	import type { NotificationMode } from "#lib/push/types.ts";
+	import type { DeliveryOption } from "#lib/push/types.ts";
 	import PushAddonAlert from "./PushAddonAlert.svelte";
+	import RelayConsentSheet from "./RelayConsentSheet.svelte";
 
-	const modes: {
-		mode: NotificationMode;
-		title: string;
-		description: string;
-		recommended?: boolean;
-	}[] = [
-		{
-			mode: "fast",
-			title: "Fast mode",
-			description:
-				"Use Google's Firebase proprietary service to receive push notifications instantly",
-			recommended: true,
+	const host = $derived(notificationSettings.pushServer?.host ?? "");
+
+	const platformCopy = $derived.by(
+		(): { relayTitle: string; relayDescription: PlainMessageKey } => {
+			switch (currentPlatform()) {
+				case "ios":
+					return {
+						relayTitle: host,
+						relayDescription:
+							"settings.notifications.mode.relay.apple.description",
+					};
+				case "android":
+				case "linux":
+				case "macos":
+				case "windows":
+					return {
+						relayTitle: t(
+							"settings.notifications.mode.relay.title",
+							{ host },
+						),
+						relayDescription:
+							"settings.notifications.mode.relay.description",
+					};
+			}
 		},
-		{
-			mode: "slow",
-			title: "Slow mode",
-			description:
-				"Poll for new notifications periodically in the background using Android's native scheduler",
-		},
-	];
+	);
 
-	let group = $state<HTMLElement | null>(null);
+	const descriptionKeys = $derived({
+		addon: "settings.notifications.mode.addon.description",
+		relay: platformCopy.relayDescription,
+		slow: "settings.notifications.mode.slow.description",
+	} as const satisfies Record<DeliveryOption, PlainMessageKey>);
 
-	function focusSelectedMode(event: Event): void {
+	const options = $derived<DeliveryOption[]>([
+		...fastModeOptions().filter((source) =>
+			source === "addon"
+				? notificationSettings.playServices !== false
+				: notificationSettings.pushServer !== null,
+		),
+		...(offersSlowMode() ? (["slow"] as const) : []),
+	]);
+
+	const titles = $derived<Record<DeliveryOption, string>>({
+		addon: t("settings.notifications.mode.addon.title"),
+		relay: platformCopy.relayTitle,
+		slow: t("settings.notifications.mode.slow.title"),
+	});
+
+	const roving = new RovingFocusState({
+		keys: () => options,
+		orientation: "vertical",
+		wrap: "loop",
+		restingKey: () => notificationSettings.delivery,
+	});
+
+	const locked = $derived(
+		notificationSettings.busy || !notificationSettings.enabled,
+	);
+
+	function focusSelectedOption(event: Event): void {
 		event.preventDefault();
-		group
-			?.querySelector<HTMLElement>('[role="radio"][aria-checked="true"]')
-			?.focus();
+		void roving.focus();
 	}
 </script>
 
-<RadioGroup.Root
-	bind:ref={group}
-	aria-label="Delivery mode"
-	disabled={notificationSettings.busy || !notificationSettings.enabled}
-	class="overflow-hidden rounded-2xl border border-border transition-opacity data-disabled:opacity-60"
-	bind:value={
-		() => notificationSettings.mode,
-		(next) => void selectNotificationMode(next as NotificationMode)
-	}
+<div
+	role="listbox"
+	aria-label={t("settings.notifications.mode.a11y.group")}
+	data-disabled={locked ? "" : undefined}
+	class="flex w-full flex-col overflow-hidden rounded-2xl border border-border transition-opacity data-disabled:opacity-60"
+	{@attach roving.container}
 >
-	{#each modes as { mode, title, description, recommended } (mode)}
-		{@const enabling =
-			mode === "fast" && notificationSettings.phase === "enablingFast"}
-		<RadioGroup.Item
-			value={mode}
+	{#each options as option (option)}
+		{@const enabling = notificationSettings.enabling === option}
+		{@const selected = notificationSettings.delivery === option}
+		<button
+			type="button"
+			role="option"
+			aria-selected={selected}
+			aria-disabled={locked}
 			aria-busy={enabling}
 			class={cn(
 				Item.itemVariants(),
-				"items-start rounded-none border-0 text-left not-first:border-t not-first:border-border focus-visible:ring-inset",
+				"items-start rounded-none border-0 text-left -outline-offset-2 not-first:border-t not-first:border-border first:rounded-t-[inherit] last:rounded-b-[inherit]",
 			)}
+			onclick={() => {
+				if (!locked) void selectDelivery(option);
+			}}
+			{@attach roving.item(option)}
 		>
-			{#snippet children({ checked })}
-				<Item.Content>
-					<Item.Title>
-						{title}
-						{#if recommended}
-							<Badge
-								variant="secondary"
-								class="font-normal text-primary"
-							>
-								Recommended
-							</Badge>
-						{/if}
-					</Item.Title>
-					<Item.Description class="line-clamp-none text-wrap">
-						{description}
-					</Item.Description>
-				</Item.Content>
-				<Item.Actions class="self-start pt-0.5">
-					{#if enabling}
-						<Spinner aria-hidden="true" />
-					{:else}
-						<span
-							class={[
-								"flex size-5 items-center justify-center rounded-full border-2",
-								{
-									"border-primary": checked,
-									"border-muted-foreground/70": !checked,
-								},
-							]}
+			<Item.Content>
+				<Item.Title>
+					{titles[option]}
+					{#if option === "addon"}
+						<Badge
+							variant="secondary"
+							class="font-normal text-primary"
 						>
-							{#if checked}
-								<span class="size-2.5 rounded-full bg-primary"
-								></span>
-							{/if}
-						</span>
+							{t("settings.notifications.mode.recommended")}
+						</Badge>
 					{/if}
-				</Item.Actions>
-			{/snippet}
-		</RadioGroup.Item>
+				</Item.Title>
+				<Item.Description class="line-clamp-none text-wrap">
+					{t(descriptionKeys[option])}
+				</Item.Description>
+			</Item.Content>
+			<Item.Actions class="self-start pt-0.5">
+				{#if enabling}
+					<Spinner aria-hidden="true" />
+				{:else}
+					<RadioMark checked={selected} />
+				{/if}
+			</Item.Actions>
+		</button>
 	{/each}
-</RadioGroup.Root>
-<PushAddonAlert onCloseAutoFocus={focusSelectedMode} />
+</div>
+<PushAddonAlert onCloseAutoFocus={focusSelectedOption} />
+<RelayConsentSheet onCloseAutoFocus={focusSelectedOption} />

@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	account,
 	addon,
+	appUpdate,
+	failureLabels,
 	freshModule,
 	granted,
 	inFast,
@@ -12,6 +14,7 @@ import {
 	push,
 	recordOrder,
 	resetPushMocks,
+	sonner,
 	switchedOn,
 	toastDetails,
 	toastLabel,
@@ -22,9 +25,11 @@ import type { NotificationPermission } from "./types";
 
 vi.mock("./index", () => push);
 vi.mock("#lib/updates/addon.svelte.ts", () => addon);
+vi.mock("#lib/updates/app-update.ts", () => appUpdate);
 vi.mock("#lib/api/settings/account.ts", () => account);
 vi.mock("#lib/api/error-toast.ts", () => toasts);
 vi.mock("#lib/app-data/preferences.svelte.ts", () => preferences);
+vi.mock("svelte-sonner", () => sonner);
 
 beforeEach(resetPushMocks);
 
@@ -112,9 +117,7 @@ describe("the notifications master switch", () => {
 			expect(push.setMode).toHaveBeenCalledWith("slow");
 			expect(module.notificationSettings.mode).toBe("slow");
 			expect(module.notificationSettings.enabled).toBe(true);
-			expect(toastLabel()).toBe(
-				"Couldn't enable the fast mode for push notifications",
-			);
+			expect(toastLabel()).toBe(failureLabels.enableFastMode);
 		},
 	);
 
@@ -126,7 +129,7 @@ describe("the notifications master switch", () => {
 
 		expect(push.setNotificationsEnabled).toHaveBeenLastCalledWith(false);
 		expect(module.notificationSettings.enabled).toBe(false);
-		expect(toastLabel()).toBe("Couldn't turn on notifications");
+		expect(toastLabel()).toBe(failureLabels.enable);
 	});
 
 	it("stops rendering before it asks Grindr to forget the token", async () => {
@@ -157,7 +160,7 @@ describe("the notifications master switch", () => {
 
 		expect(module.notificationSettings.enabled).toBe(true);
 		expect(module.notificationSettings.phase).toBe("idle");
-		expect(toastLabel()).toBe("Couldn't turn off notifications");
+		expect(toastLabel()).toBe(failureLabels.disable);
 	});
 });
 
@@ -238,9 +241,7 @@ describe("reconciling with Android", () => {
 
 		expect(push.setMode).toHaveBeenCalledWith("slow");
 		expect(module.notificationSettings.mode).toBe("slow");
-		expect(toastLabel()).toBe(
-			"Couldn't enable the fast mode for push notifications",
-		);
+		expect(toastLabel()).toBe(failureLabels.enableFastMode);
 		expect(toastDetails()).toMatchObject({
 			message: expect.stringMatching(/^Open Grind couldn't reach/),
 		});

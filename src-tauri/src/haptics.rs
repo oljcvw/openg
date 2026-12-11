@@ -6,6 +6,7 @@ pub enum HapticKind {
 	LongPress,
 	Threshold,
 	DragStart,
+	Tap,
 }
 
 #[tauri::command]
@@ -13,13 +14,16 @@ pub fn play_haptic(window: tauri::WebviewWindow, kind: HapticKind) {
 	#[cfg(target_os = "android")]
 	android::play(&window, kind);
 
+	#[cfg(target_os = "ios")]
+	ios::play(kind);
+
 	#[cfg(target_os = "macos")]
 	macos::play(kind);
 
-	#[cfg(not(target_os = "android"))]
+	#[cfg(any(target_os = "ios", desktop))]
 	let _ = window;
 
-	#[cfg(not(any(target_os = "android", target_os = "macos")))]
+	#[cfg(any(target_os = "linux", target_os = "windows"))]
 	let _ = kind;
 }
 
@@ -28,6 +32,7 @@ mod android_feedback {
 	use super::HapticKind;
 
 	const LONG_PRESS: i32 = 0;
+	const KEYBOARD_TAP: i32 = 3;
 	const CONTEXT_CLICK: i32 = 6;
 	const GESTURE_THRESHOLD_ACTIVATE: i32 = 23;
 	const DRAG_START: i32 = 25;
@@ -43,6 +48,7 @@ mod android_feedback {
 			HapticKind::Threshold => CONTEXT_CLICK,
 			HapticKind::DragStart if has_gesture_constants => DRAG_START,
 			HapticKind::DragStart => LONG_PRESS,
+			HapticKind::Tap => KEYBOARD_TAP,
 		}
 	}
 }
@@ -94,6 +100,74 @@ mod android {
 	}
 }
 
+#[cfg(any(target_os = "ios", test))]
+mod ios_feedback {
+	use super::HapticKind;
+
+	#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+	pub enum ImpactStyle {
+		Light,
+		Medium,
+	}
+
+	pub fn impact_style(kind: HapticKind) -> ImpactStyle {
+		match kind {
+			HapticKind::Threshold | HapticKind::Tap => ImpactStyle::Light,
+			HapticKind::LongPress | HapticKind::DragStart => {
+				ImpactStyle::Medium
+			}
+		}
+	}
+}
+
+#[cfg(target_os = "ios")]
+mod ios {
+	use std::cell::OnceCell;
+	use std::thread::LocalKey;
+
+	use objc2::rc::Retained;
+	use objc2::{MainThreadMarker, MainThreadOnly};
+	use objc2_ui_kit::{UIImpactFeedbackGenerator, UIImpactFeedbackStyle};
+
+	use super::ios_feedback::{impact_style, ImpactStyle};
+	use super::HapticKind;
+
+	type Generator = OnceCell<Retained<UIImpactFeedbackGenerator>>;
+
+	thread_local! {
+		static LIGHT: Generator = const { OnceCell::new() };
+		static MEDIUM: Generator = const { OnceCell::new() };
+	}
+
+	pub fn play(kind: HapticKind) {
+		let Some(mtm) = MainThreadMarker::new() else {
+			tracing::warn!("[haptics] play_haptic left the main thread");
+			return;
+		};
+		let (generator, style): (&'static LocalKey<Generator>, _) =
+			match impact_style(kind) {
+				ImpactStyle::Light => (&LIGHT, UIImpactFeedbackStyle::Light),
+				ImpactStyle::Medium => (&MEDIUM, UIImpactFeedbackStyle::Medium),
+			};
+		generator.with(|generator| {
+			let generator = generator.get_or_init(|| create(mtm, style));
+			generator.impactOccurred();
+			generator.prepare();
+		});
+	}
+
+	#[allow(deprecated)]
+	fn create(
+		mtm: MainThreadMarker,
+		style: UIImpactFeedbackStyle,
+	) -> Retained<UIImpactFeedbackGenerator> {
+		UIImpactFeedbackGenerator::initWithStyle(
+			UIImpactFeedbackGenerator::alloc(mtm),
+			style,
+		)
+	}
+}
+
 #[cfg(target_os = "macos")]
 mod macos {
 	use objc2_app_kit::{
@@ -106,7 +180,9 @@ mod macos {
 	pub fn play(kind: HapticKind) {
 		let pattern = match kind {
 			HapticKind::LongPress => return,
-			HapticKind::Threshold => NSHapticFeedbackPattern::Alignment,
+			HapticKind::Threshold | HapticKind::Tap => {
+				NSHapticFeedbackPattern::Alignment
+			}
 			HapticKind::DragStart => NSHapticFeedbackPattern::Generic,
 		};
 		NSHapticFeedbackManager::defaultPerformer()
@@ -120,7 +196,20 @@ mod macos {
 #[cfg(test)]
 mod tests {
 	use super::android_feedback::android_constant;
+	use super::ios_feedback::{impact_style, ImpactStyle};
 	use super::HapticKind;
+
+	#[test]
+	fn a_threshold_and_a_tap_play_a_light_impact_on_ios() {
+		assert_eq!(impact_style(HapticKind::Threshold), ImpactStyle::Light);
+		assert_eq!(impact_style(HapticKind::Tap), ImpactStyle::Light);
+	}
+
+	#[test]
+	fn a_long_press_and_a_drag_start_play_a_medium_impact_on_ios() {
+		assert_eq!(impact_style(HapticKind::LongPress), ImpactStyle::Medium);
+		assert_eq!(impact_style(HapticKind::DragStart), ImpactStyle::Medium);
+	}
 
 	#[test]
 	fn a_long_press_plays_the_long_press_constant_on_every_version() {
@@ -152,16 +241,24 @@ mod tests {
 	}
 
 	#[test]
+	fn a_tap_plays_the_keyboard_tap_constant_on_every_version() {
+		assert_eq!(android_constant(HapticKind::Tap, 28), 3);
+		assert_eq!(android_constant(HapticKind::Tap, 36), 3);
+	}
+
+	#[test]
 	fn kinds_arrive_in_camel_case_from_the_frontend() {
-		let kinds: Vec<HapticKind> =
-			serde_json::from_str(r#"["longPress", "threshold", "dragStart"]"#)
-				.unwrap();
+		let kinds: Vec<HapticKind> = serde_json::from_str(
+			r#"["longPress", "threshold", "dragStart", "tap"]"#,
+		)
+		.unwrap();
 		assert_eq!(
 			kinds,
 			[
 				HapticKind::LongPress,
 				HapticKind::Threshold,
-				HapticKind::DragStart
+				HapticKind::DragStart,
+				HapticKind::Tap
 			]
 		);
 	}

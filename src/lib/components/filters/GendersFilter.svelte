@@ -6,8 +6,11 @@
 	import Button from "#lib/components/ui/button/button.svelte";
 	import { Spinner } from "#lib/components/ui/spinner/index.ts";
 	import * as ToggleGroup from "#lib/components/ui/toggle-group/index.ts";
+	import { t } from "#lib/i18n/index.ts";
 	import { compareFilterGenders } from "#lib/model/browse/grid/filters.ts";
 	import { instantWhenReducedMotion } from "#lib/util/reduced-motion.ts";
+	import { RovingFocusState } from "#lib/util/roving-focus-state.svelte.ts";
+	import type { Gender } from "#lib/model/users/genders.ts";
 	import FilterBoolean from "./FilterBoolean.svelte";
 	import { isGenderChipShown, selectGenders } from "./gender-chips";
 
@@ -16,8 +19,11 @@
 		value = $bindable(),
 	}: { checked: boolean; value: number[] } = $props();
 
-	const genders = $derived(
-		getGenders().then((genders) => genders.toSorted(compareFilterGenders)),
+	const NOT_SPECIFIED = -1;
+
+	let catalog: Gender[] = $state.raw([]);
+	const genders = getGenders().then(
+		(loaded) => (catalog = loaded.toSorted(compareFilterGenders)),
 	);
 
 	const hide = instantWhenReducedMotion(
@@ -26,17 +32,32 @@
 			return {
 				duration: 400,
 				css: (t: number, u: number) =>
-					`width: calc(${t} * ${width}px); opacity: ${t}; margin-left: calc(${u} * -4px)`,
+					`overflow: clip; width: calc(${t} * ${width}px); opacity: ${t}; margin-left: calc(${u} * -4px)`,
 				easing: expoOut,
 			};
 		},
 	);
 
 	let expanded = $state(false);
+
+	const chips = new RovingFocusState({
+		keys: () => [
+			...catalog
+				.filter((gender) =>
+					isGenderChipShown({ gender, selected: value, expanded }),
+				)
+				.map((gender) => gender.genderId),
+			NOT_SPECIFIED,
+		],
+		orientation: "horizontal",
+		wrap: "loop",
+	});
 </script>
 
 <div data-slot="gender-filter" class="flex min-w-0 flex-col gap-2">
-	<FilterBoolean id="gender" bind:checked>Gender</FilterBoolean>
+	<FilterBoolean id="gender" bind:checked>
+		{t("common.filters.genders.label")}
+	</FilterBoolean>
 	<div class="ps-6">
 		{#await genders}
 			<Spinner />
@@ -46,6 +67,9 @@
 				variant="outline"
 				spacing={2}
 				class="w-full flex-wrap gap-1"
+				rovingFocus={false}
+				aria-label={t("common.filters.genders.label")}
+				{@attach chips.container}
 				bind:value={
 					() => value.map(String),
 					(next: string[]) => {
@@ -65,27 +89,37 @@
 						expanded,
 					})}
 					{#if shown}
-						<div transition:hide class="overflow-clip">
-							<ToggleGroup.Item value={String(gender.genderId)}>
+						<div transition:hide>
+							<ToggleGroup.Item
+								value={String(gender.genderId)}
+								{@attach chips.item(gender.genderId)}
+							>
 								{gender.genderPlural ?? gender.gender}
 							</ToggleGroup.Item>
 						</div>
 					{/if}
 				{/each}
-				<ToggleGroup.Item value="-1">Not specified</ToggleGroup.Item>
+				<ToggleGroup.Item
+					value={String(NOT_SPECIFIED)}
+					{@attach chips.item(NOT_SPECIFIED)}
+				>
+					{t("common.filters.notSpecified")}
+				</ToggleGroup.Item>
 				<Button
 					variant="secondary"
 					onclick={() => (expanded = !expanded)}
 				>
 					{#if expanded}
-						Less
+						{t("browse.filters.less")}
 					{:else}
-						More
+						{t("browse.filters.more")}
 					{/if}
 				</Button>
 			</ToggleGroup.Root>
 		{:catch}
-			<div class="text-sm text-destructive">Failed to load genders</div>
+			<div class="text-sm text-destructive">
+				{t("common.genders.errors.loadFailed")}
+			</div>
 		{/await}
 	</div>
 </div>

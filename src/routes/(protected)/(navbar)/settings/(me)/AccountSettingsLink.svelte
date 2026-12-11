@@ -3,9 +3,13 @@
 	import UserCircleIcon from "phosphor-svelte/lib/UserCircleIcon";
 
 	import * as Item from "#lib/components/ui/item/index.ts";
+	import { t } from "#lib/i18n/index.ts";
+
+	let attributes: import("svelte/elements").HTMLAttributes<HTMLElement> =
+		$props();
 </script>
 
-<Item.Root variant="outline">
+<Item.Root variant="outline" {...attributes}>
 	{#snippet child({ props })}
 		<a href="/settings/account" {...props}>
 			<Item.Media>
@@ -15,7 +19,7 @@
 				<Item.Title
 					class="inline-block w-full min-w-0 truncate text-left"
 				>
-					Account Settings
+					{t("settings.subpage.titles.account")}
 				</Item.Title>
 			</Item.Content>
 			<Item.Actions>

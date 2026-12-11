@@ -4,12 +4,14 @@ import { signedInProfileId } from "#lib/api/current-session.ts";
 import { uploadRefusalMessage } from "#lib/api/methods.ts";
 import { invokeRest, uploadFileRest } from "#lib/api/transport.ts";
 import { demoUploadChatMedia } from "#lib/demo/index.ts";
+import { t } from "#lib/i18n/index.ts";
 import { mediaUrlSchema } from "#lib/model/media.ts";
 import {
 	CHAT_MEDIA_MAX_BYTES,
-	CHAT_MEDIA_MAX_LABEL,
+	chatMediaMaxLabel,
 } from "#lib/model/messaging/chat-media-limits.ts";
 import {
+	demoPickedFile,
 	inspectMediaFile,
 	mediaFileDescriptor,
 	type MediaFileInspection,
@@ -20,7 +22,7 @@ import { type DrawerMedia, saveMediaToDrawer } from "./drawer";
 const VIDEO_CONTENT_TYPE = "video/mp4";
 const PHOTO_CONTENT_TYPE = "image/jpeg";
 
-const mediaUploadResponseSchema = z.object({
+export const mediaUploadResponseSchema = z.object({
 	mediaId: z.int(),
 	url: mediaUrlSchema,
 	mediaHash: z.string(),
@@ -36,10 +38,12 @@ export class UnsupportedChatMediaError extends Error {
 }
 
 export function chatMediaFailureMessage(error: unknown): string {
-	if (error instanceof UnsupportedChatMediaError) return error.message;
+	if (error instanceof UnsupportedChatMediaError) {
+		return t("common.media.errors.unsupportedFile");
+	}
 	return (
-		uploadRefusalMessage({ error, limitLabel: CHAT_MEDIA_MAX_LABEL }) ??
-		"Couldn't upload photo or video"
+		uploadRefusalMessage({ error, limitLabel: chatMediaMaxLabel() }) ??
+		t("chat.composer.attachments.media.errors.uploadFailed")
 	);
 }
 
@@ -73,11 +77,9 @@ async function uploadChatMedia({
 	takenOnGrindr: boolean;
 }): Promise<MediaUploadResponse> {
 	if (__DEMO__) {
-		if (media.source !== "web") {
-			throw new Error("The demo only reads files picked in the browser");
-		}
+		const file = demoPickedFile(media);
 		return demoUploadChatMedia({
-			bytes: new Uint8Array(await media.file.arrayBuffer()),
+			bytes: new Uint8Array(await file.arrayBuffer()),
 			contentType,
 		});
 	}
@@ -110,7 +112,7 @@ function uploadedContentType({
 }): string {
 	const fallback =
 		inspection.kind === "video" ? VIDEO_CONTENT_TYPE : PHOTO_CONTENT_TYPE;
-	return media.source === "web" ? (media.mimeType ?? fallback) : fallback;
+	return media.source === "demo" ? (media.mimeType ?? fallback) : fallback;
 }
 
 export type UploadedChatMedia = MediaUploadResponse & {

@@ -1,20 +1,15 @@
-/* eslint max-lines: ["error", { "max": 602, "skipBlankLines": true, "skipComments": true }] -- Keep the fetch snapshot beside its reconciliation. */
+/* eslint max-lines: ["error", { "max": 606, "skipBlankLines": true, "skipComments": true }] -- Keep the fetch snapshot beside its reconciliation. */
 
 import { createContext } from "svelte";
 
 import { showErrorToast } from "#lib/api/error-toast.ts";
-import { errorUrn } from "#lib/api/error-urn.ts";
 import { markConversationAsRead } from "#lib/api/messaging/conversations.ts";
 import {
 	ConversationUnavailableError,
 	reactToMessage,
-	sendMessage,
 } from "#lib/api/messaging/messages.ts";
 import { getPreferences } from "#lib/app-data/preferences.svelte.ts";
-import {
-	offerEntitlementBypass,
-	reportRefusedDespiteBypass,
-} from "#lib/entitlements/bypass.svelte.ts";
+import { t } from "#lib/i18n/index.ts";
 import { previewFromMessage } from "#lib/model/messaging/message-preview.ts";
 import { reconciler } from "#lib/util/reconcile.ts";
 import {
@@ -39,6 +34,14 @@ import {
 	sentMessages,
 } from "./merge-messages";
 import { getConversation } from "./messages";
+import {
+	deliver,
+	Deliveries,
+	inboxPreviews,
+	type MessageDelivery,
+	pendingMessage,
+	sendBeforeSuspending,
+} from "./outgoing-messages";
 import { ReadReceiptQueue } from "./read-receipts";
 
 export type { OptimisticMessage };
@@ -51,12 +54,6 @@ function asSent(message: ApiResponseMessage): OptimisticMessage {
 	return { ...message, status: "sent" };
 }
 
-type MessageDelivery = {
-	tempId: string;
-	message: MessageDraft["outbound"];
-	replyToMessageId?: string;
-};
-
 export class ConversationState {
 	messages: OptimisticMessage[] = $state([]);
 	profile: ConversationProfile | null = $state(null);
@@ -64,6 +61,7 @@ export class ConversationState {
 	loading = $state(true);
 	loadingMore = $state(false);
 	refreshing = $state(false);
+	refreshFailed = $state(false);
 	error: Error | null = $state(null);
 	lastReadTimestamp: number | null = $state(null);
 	// Resolved from the stored id on every read, so unsending, deleting or
@@ -199,6 +197,7 @@ export class ConversationState {
 	}
 
 	#wsPromises: Promise<() => void>[] = [];
+	#deliveries = new Deliveries();
 
 	#destroyed = false;
 	#refreshRequestedSinceFetchStart = false;
@@ -214,6 +213,7 @@ export class ConversationState {
 		this.#unsubscribeReconcile();
 		this.#readReceipts.destroy();
 		this.dynamicRefresh.destroy();
+		this.#deliveries.discardFailed(this.messages);
 	}
 
 	async #reconcileMessages(): Promise<void> {
@@ -223,6 +223,7 @@ export class ConversationState {
 			return;
 		}
 		this.refreshing = true;
+		this.refreshFailed = false;
 		this.#refreshRequestedSinceFetchStart = false;
 		const localIdsAtFetchStart = this.messages.map((m) => m.messageId);
 		try {
@@ -259,11 +260,12 @@ export class ConversationState {
 		} catch (error) {
 			if (this.#destroyed) return;
 			console.error("Failed to reconcile messages", error);
+			this.refreshFailed = true;
 			if (error instanceof ConversationUnavailableError) {
 				this.error = error;
 			} else {
 				showErrorToast({
-					label: "Failed to refresh messages",
+					label: t("chat.conversation.errors.refreshFailed"),
 					error,
 					onRetry: () => void this.refresh(),
 				});
@@ -362,7 +364,7 @@ export class ConversationState {
 				this.error = error;
 			} else {
 				showErrorToast({
-					label: "Failed to load more messages",
+					label: t("chat.conversation.errors.loadMoreFailed"),
 					error,
 				});
 			}
@@ -387,68 +389,52 @@ export class ConversationState {
 	send(drafts: MessageDraft[], { includeReply = true } = {}): void {
 		if (!this.profile) return;
 		const replyToMessage = includeReply ? this.replyTo : null;
-		for (const draft of drafts) this.#sendOne({ draft, replyToMessage });
+		for (const draft of drafts) {
+			const optimistic = pendingMessage({
+				draft,
+				conversationId: this.conversationId,
+				senderId: this.ourProfileId,
+				replyToMessage,
+			});
+			this.messages = removeDuplicateMessages([
+				optimistic,
+				...this.messages,
+			]);
+			this.#updatePreview(optimistic);
+			void this.#deliverMessage(
+				this.#deliveries.track({
+					tempId: optimistic.messageId,
+					draft,
+					replyToMessageId: replyToMessage?.messageId,
+				}),
+			);
+		}
 		if (replyToMessage) this.clearReplyTo();
 	}
 
-	#sendOne({
-		draft,
-		replyToMessage,
-	}: {
-		draft: MessageDraft;
-		replyToMessage: ApiResponseMessage | null;
-	}): void {
-		const tempId = `pending-${crypto.randomUUID()}`;
-		const optimistic: OptimisticMessage = {
-			...draft.optimistic,
-			messageId: tempId,
-			conversationId: this.conversationId,
-			senderId: this.ourProfileId,
-			timestamp: Date.now(),
-			unsent: false,
-			reactions: [],
-			dynamic: false,
-			replyToMessage,
-			status: "pending" as const,
+	resendable(messageId: string): (() => void) | undefined {
+		const failed = this.messages.find(
+			(m) => m.messageId === messageId && m.status === "error",
+		);
+		if (!failed || !this.#deliveries.retryable(messageId)) return undefined;
+		return () => {
+			const delivery = this.#deliveries.retryable(messageId);
+			if (delivery && failed.status === "error")
+				void this.#deliverMessage(delivery);
 		};
-		this.messages = removeDuplicateMessages([optimistic, ...this.messages]);
-		this.#updatePreview(optimistic);
-		void this.#deliverMessage({
-			tempId,
-			message: draft.outbound,
-			replyToMessageId: replyToMessage?.messageId,
-		});
 	}
 
-	async #deliverMessage(delivery: MessageDelivery): Promise<void> {
-		try {
-			await this.#attemptSend(delivery);
-		} catch (error) {
-			const urn = errorUrn(error);
-			console.error(
-				`Failed to send message${urn === null ? "" : ` (${urn})`}`,
-				error,
-			);
-			if (
-				!this.#destroyed &&
-				typeof delivery.message !== "function" &&
-				delivery.message.type === "ExpiringImage" &&
-				urn === "urn:gr:err:entitlement_limit"
-			) {
-				const lease = await offerEntitlementBypass({
-					reason: "Daily expiring photo limit reached. Sending more requires a Grindr subscription.",
-				});
-				if (lease === null) return;
-				await this.#attemptSend(delivery)
-					.catch(reportRefusedDespiteBypass)
-					.finally(lease.release);
-			}
-		}
+	#deliverMessage(delivery: MessageDelivery): Promise<void> {
+		return deliver({
+			delivery,
+			attempt: (again) => this.#attemptSend(again),
+			stillOpen: () => !this.#destroyed,
+		});
 	}
 
 	async #attemptSend({
 		tempId,
-		message,
+		draft: { outbound },
 		replyToMessageId,
 	}: MessageDelivery): Promise<void> {
 		if (this.#destroyed) return;
@@ -459,11 +445,12 @@ export class ConversationState {
 		sending.status = "pending";
 		sending.sendError = undefined;
 		try {
-			const sent = await sendMessage({
+			const sent = await sendBeforeSuspending({
 				toUserId: this.profile!.profileId,
-				message,
+				message: outbound,
 				replyToMessageId,
 			});
+			this.#deliveries.delivered(tempId);
 			if (this.#destroyed) return;
 			const msg = findOptimistic();
 			if (msg) {
@@ -474,11 +461,20 @@ export class ConversationState {
 			void this.#conversations.ensureLoaded(this.conversationId);
 		} catch (error) {
 			const msg = findOptimistic();
+			const visible = !!msg && !this.#destroyed && !this.error;
 			if (msg) {
 				msg.status = "error";
 				msg.sendError = error;
 			}
-			if (!this.#destroyed) this.#updatePreview();
+			if (
+				!this.#destroyed ||
+				inboxPreviews({
+					conversations: this.#conversations,
+					message: sending,
+				})
+			)
+				this.#updatePreview();
+			if (!visible) this.#deliveries.discard(tempId);
 			throw error;
 		}
 	}
@@ -544,6 +540,7 @@ export class ConversationState {
 		const index = this.messages.findIndex((m) => m.messageId === messageId);
 		const removed = this.messages[index];
 		if (removed) {
+			this.#deliveries.discard(messageId);
 			this.messages.splice(index, 1);
 			if (previewed) this.#updatePreview();
 			this.#syncCache();
@@ -595,7 +592,7 @@ export class ConversationState {
 		} catch (error) {
 			console.error(error);
 			showErrorToast({
-				label: "Failed to mark conversation as read",
+				label: t("chat.conversations.errors.markReadFailed"),
 				error,
 			});
 		}

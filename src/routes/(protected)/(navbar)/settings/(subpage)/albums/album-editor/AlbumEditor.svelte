@@ -7,9 +7,10 @@
 		type AlbumContentResponse,
 		getAlbumStorageLimits,
 	} from "#lib/api/messaging/albums.ts";
-	import { albumItemCountLabel } from "#lib/components/album/album.ts";
 	import SaveChangesBar from "#lib/components/shared/SaveChangesBar.svelte";
 	import { setSubpageActions } from "#lib/components/shared/subpage-actions-context.svelte.ts";
+	import { guardUnsavedChanges } from "#lib/components/shared/unsaved-changes-guard.svelte.ts";
+	import { t } from "#lib/i18n/index.ts";
 	import {
 		getAlbumUploads,
 		type UploadLimits,
@@ -52,6 +53,7 @@
 	const pending = $derived(uploads.pending(draft.albumId));
 
 	setSubpageActions(menu);
+	guardUnsavedChanges(() => draft.dirty && !draft.saving);
 
 	getAlbumStorageLimits()
 		.then((resolved) => (limits = resolved))
@@ -66,16 +68,19 @@
 	function save() {
 		draft
 			.save()
-			.then(() => toast.success("Album updated"))
+			.then(() => toast.success(t("media.albums.editor.saved")))
 			.catch((error: unknown) => {
 				console.error(error);
 				if (error instanceof StillProcessingError) {
 					toast.error(
-						"This video is still processing. Try removing it again in a moment",
+						t("media.albums.editor.errors.stillProcessing"),
 					);
 					return;
 				}
-				showErrorToast({ label: "Couldn't save album changes", error });
+				showErrorToast({
+					label: t("media.albums.editor.errors.saveFailed"),
+					error,
+				});
 			});
 	}
 </script>
@@ -109,7 +114,9 @@
 </fieldset>
 <div role="status" class="sr-only">
 	{draft.removed.length > 0
-		? `${albumItemCountLabel(draft.removed.length)} marked for removal`
+		? t("media.albums.editor.a11y.markedForRemoval", {
+				count: draft.removed.length,
+			})
 		: ""}
 </div>
 {#if draft.dirty}

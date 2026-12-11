@@ -20,6 +20,7 @@ vi.mock("../../../conversation-state.svelte", () => ({
 
 import { albumShares } from "#lib/chat/album-shares.svelte.ts";
 import { demoMyAlbums } from "#lib/demo/mock/albums.ts";
+import { runningOn } from "#lib/test/platform.ts";
 import type { TabSelection } from "../tabs";
 import ComposerAlbumsTab from "./ComposerAlbumsTab.svelte";
 
@@ -93,6 +94,7 @@ beforeEach(() => {
 			}),
 	);
 	vi.spyOn(console, "error").mockImplementation(() => {});
+	runningOn("windows");
 });
 
 afterEach(() => {
@@ -103,17 +105,19 @@ afterEach(() => {
 describe("composer albums tab", () => {
 	it("keeps tiles shut until their share status is known", async () => {
 		await mount();
-		expect(tile(UNSHARED_ALBUM).disabled).toBe(true);
-		expect(tile(SHARED_ALBUM).disabled).toBe(true);
+		expect(tile(UNSHARED_ALBUM).getAttribute("aria-disabled")).toBe("true");
+		expect(tile(SHARED_ALBUM).getAttribute("aria-disabled")).toBe("true");
 
 		tile(UNSHARED_ALBUM).click();
 		await tick();
 		expect(armed()).toBeUndefined();
 
 		await settle();
-		expect(tile(UNSHARED_ALBUM).disabled).toBe(false);
-		expect(tile(SHARED_ALBUM).disabled).toBe(false);
-		expect(tile(LOCKED_ALBUM).disabled).toBe(true);
+		expect(tile(UNSHARED_ALBUM).getAttribute("aria-disabled")).toBe(
+			"false",
+		);
+		expect(tile(SHARED_ALBUM).getAttribute("aria-disabled")).toBe("false");
+		expect(tile(LOCKED_ALBUM).getAttribute("aria-disabled")).toBe("true");
 		expect(isBadgedShared(SHARED_ALBUM)).toBe(true);
 		expect(isBadgedShared(UNSHARED_ALBUM)).toBe(false);
 	});
@@ -125,8 +129,8 @@ describe("composer albums tab", () => {
 		tile(SHARED_ALBUM).click();
 		await tick();
 
-		expect(armed()).toEqual({ count: 1, label: "Unshare" });
-		expect(tile(UNSHARED_ALBUM).disabled).toBe(true);
+		expect(armed()).toEqual({ count: 1, action: "unshare" });
+		expect(tile(UNSHARED_ALBUM).getAttribute("aria-disabled")).toBe("true");
 		expect(tile(UNSHARED_ALBUM).className).toContain("opacity-50");
 	});
 
@@ -136,14 +140,14 @@ describe("composer albums tab", () => {
 
 		tile(UNSHARED_ALBUM).click();
 		await tick();
-		expect(armed()).toEqual({ count: 1, label: "Share" });
-		expect(tile(SHARED_ALBUM).disabled).toBe(true);
+		expect(armed()).toEqual({ count: 1, action: "share" });
+		expect(tile(SHARED_ALBUM).getAttribute("aria-disabled")).toBe("true");
 		expect(tile(SHARED_ALBUM).className).toContain("opacity-50");
 
 		tile(UNSHARED_ALBUM).click();
 		await tick();
-		expect(armed()).toEqual({ count: 0, label: "Share" });
-		expect(tile(SHARED_ALBUM).disabled).toBe(false);
+		expect(armed()).toEqual({ count: 0, action: "share" });
+		expect(tile(SHARED_ALBUM).getAttribute("aria-disabled")).toBe("false");
 	});
 
 	it("locks every tile while an unshare is in flight and keeps the drawer open", async () => {
@@ -167,17 +171,19 @@ describe("composer albums tab", () => {
 		});
 		expect(api.shareAlbum).not.toHaveBeenCalled();
 		expect(onClose).not.toHaveBeenCalled();
-		expect(armed()).toEqual({ count: 0, label: "Share" });
+		expect(armed()).toEqual({ count: 0, action: "share" });
 		for (const albumId of [UNSHARED_ALBUM, SHARED_ALBUM, LOCKED_ALBUM]) {
-			expect(tile(albumId).disabled).toBe(true);
+			expect(tile(albumId).getAttribute("aria-disabled")).toBe("true");
 			expect(tile(albumId).className).toContain("opacity-50");
 		}
 
 		finish();
 		await tick();
 		await tick();
-		expect(tile(UNSHARED_ALBUM).disabled).toBe(false);
-		expect(tile(SHARED_ALBUM).disabled).toBe(false);
+		expect(tile(UNSHARED_ALBUM).getAttribute("aria-disabled")).toBe(
+			"false",
+		);
+		expect(tile(SHARED_ALBUM).getAttribute("aria-disabled")).toBe("false");
 		expect(tile(UNSHARED_ALBUM).className).not.toContain("opacity-50");
 		expect(isBadgedShared(SHARED_ALBUM)).toBe(false);
 	});
@@ -197,6 +203,22 @@ describe("composer albums tab", () => {
 		expect(api.unshareAlbum).not.toHaveBeenCalled();
 	});
 
+	it("rolls back the badge and says so when a share fails", async () => {
+		api.shareAlbum.mockRejectedValue(new Error("403"));
+		const component = await mount();
+		await settle();
+
+		tile(UNSHARED_ALBUM).click();
+		await tick();
+		component.submitSelection();
+
+		await vi.waitFor(() =>
+			expect(toastError).toHaveBeenCalledWith("Couldn’t share album"),
+		);
+		await tick();
+		expect(isBadgedShared(UNSHARED_ALBUM)).toBe(false);
+	});
+
 	it("rolls back the badge, the lock and the selection when an unshare fails", async () => {
 		api.unshareAlbum.mockRejectedValue(new Error("403"));
 		const component = await mount();
@@ -209,9 +231,9 @@ describe("composer albums tab", () => {
 		await tick();
 
 		expect(isBadgedShared(SHARED_ALBUM)).toBe(true);
-		expect(toastError).toHaveBeenCalledWith("Couldn't unshare album");
-		expect(tile(SHARED_ALBUM).disabled).toBe(false);
+		expect(toastError).toHaveBeenCalledWith("Couldn’t unshare album");
+		expect(tile(SHARED_ALBUM).getAttribute("aria-disabled")).toBe("false");
 		expect(tile(SHARED_ALBUM).getAttribute("aria-pressed")).toBe("true");
-		expect(armed()).toEqual({ count: 1, label: "Unshare" });
+		expect(armed()).toEqual({ count: 1, action: "unshare" });
 	});
 });

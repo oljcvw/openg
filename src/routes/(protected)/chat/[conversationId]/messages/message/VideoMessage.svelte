@@ -4,6 +4,12 @@
 
 	import { showErrorToast } from "#lib/api/error-toast.ts";
 	import { getSingleMessage } from "#lib/api/messaging/messages.ts";
+	import {
+		MATURE_CONTENT_SETTING_HREF,
+		matureContentCovered,
+	} from "#lib/components/mature-content/mature-content.ts";
+	import MatureContentBadge from "#lib/components/mature-content/MatureContentBadge.svelte";
+	import { t } from "#lib/i18n/index.ts";
 	import { proxyMediaUrl } from "#lib/util/media.ts";
 	import { openLightbox } from "#lib/util/photoswipe/index.ts";
 	import type { VideoMessage } from "#lib/model/messaging/messages.ts";
@@ -18,14 +24,17 @@
 		messageId,
 		message,
 		delivered,
+		isOut,
 	}: {
 		conversationId: string;
 		messageId: string;
 		message: VideoBody;
 		delivered: boolean;
+		isOut: boolean;
 	} = $props();
 
 	const media = new MessageMediaState();
+	const covered = $derived(!isOut && matureContentCovered());
 
 	let viewsRemaining = $derived(message.viewsRemaining ?? 0);
 
@@ -40,7 +49,9 @@
 
 	type RefetchedVideo = { video: LightboxVideo; viewsLeft: number };
 
-	function play() {
+	function play(event: MouseEvent & { currentTarget: HTMLElement }) {
+		if (player.status !== "idle") return;
+		if (event.detail > 0) event.currentTarget.blur();
 		player = { status: "loading" };
 	}
 
@@ -81,7 +92,7 @@
 				if (controller.signal.aborted) return;
 				console.error(error);
 				showErrorToast({
-					label: "Failed to load expiring video",
+					label: t("chat.message.video.errors.loadFailed"),
 					error,
 				});
 				player = { status: "idle" };
@@ -101,7 +112,10 @@
 		}).catch((error: unknown) => {
 			if (controller.signal.aborted) return;
 			console.error(error);
-			showErrorToast({ label: "Failed to open expiring video", error });
+			showErrorToast({
+				label: t("chat.message.video.errors.openFailed"),
+				error,
+			});
 			finishPlayback(viewsLeft);
 		});
 		return () => controller.abort();
@@ -116,11 +130,23 @@
 
 {#snippet bubbleContent()}
 	<VideoCameraIcon size={24} weight="fill" class="shrink-0" />
-	<span>Expiring video</span>
+	<span>{t("chat.messagePreview.expiringVideo")}</span>
+	{#if playable && covered}
+		<MatureContentBadge />
+	{/if}
 	{@render media.adornments?.()}
 {/snippet}
 
-{#if playable}
+{#if playable && covered}
+	<a
+		data-slot="video-message-covered"
+		href={MATURE_CONTENT_SETTING_HREF}
+		class={bubbleClass}
+		{@attach media.attach}
+	>
+		{@render bubbleContent()}
+	</a>
+{:else if playable}
 	<button
 		type="button"
 		data-slot="video-message"
@@ -131,9 +157,10 @@
 				"opacity-50": player.status === "loading",
 			},
 		]}
-		aria-label="Play expiring video"
-		disabled={player.status !== "idle"}
+		aria-label={t("chat.message.video.a11y.play")}
+		aria-disabled={player.status !== "idle"}
 		onclick={play}
+		ondblclick={(event) => event.preventDefault()}
 		{@attach media.attach}
 	>
 		{@render bubbleContent()}

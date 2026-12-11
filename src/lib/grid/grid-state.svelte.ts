@@ -13,6 +13,7 @@ import {
 	preferencesSnapshot,
 	setPreferences,
 } from "#lib/app-data/preferences.svelte.ts";
+import { t } from "#lib/i18n/index.ts";
 import { autoLocation } from "#lib/location/auto-location.ts";
 import { showsOnReturn, staysOnline } from "#lib/presence/presence-gate.ts";
 import {
@@ -23,6 +24,7 @@ import { Generation } from "#lib/util/generation.ts";
 import { reconciler } from "#lib/util/reconcile.ts";
 import { SentinelPaging } from "#lib/util/sentinel-paging.svelte.ts";
 import type { cascadeV4QuerySchema } from "#lib/model/browse/grid/cascade/query/v4.ts";
+import type { RovingKey } from "#lib/util/roving-focus-state.svelte.ts";
 import {
 	getCachedProfile,
 	getGrid,
@@ -48,6 +50,7 @@ class GridState {
 	});
 	loading = $state(false);
 	refreshing = $state(false);
+	refreshFailed = $state(false);
 	error: Error | null = $state(null);
 	viewActive = false;
 
@@ -57,6 +60,7 @@ class GridState {
 	currentQuery: z.infer<typeof cascadeV4QuerySchema> | null = null;
 	scrollY = 0;
 	revealProfileId: number | null = null;
+	keyboardStop: RovingKey | null = null;
 
 	#geohash: string | null = null;
 	#retargeted: string | null = null;
@@ -185,6 +189,7 @@ class GridState {
 		if (!geohash || this.refreshing) return;
 		this.#geohash = geohash;
 		this.refreshing = true;
+		this.refreshFailed = false;
 		try {
 			await this.#fetchProfiles(geohash, {
 				silent: true,
@@ -205,6 +210,7 @@ class GridState {
 		this.error = null;
 		this.currentQuery = null;
 		this.revealProfileId = null;
+		this.keyboardStop = null;
 		this.#resolvingIds.clear();
 		this.#firstPageIds.clear();
 	}
@@ -215,6 +221,7 @@ class GridState {
 		this.#stale = false;
 		this.loading = false;
 		this.refreshing = false;
+		this.refreshFailed = false;
 		this.scrollY = 0;
 		this.#geohash = null;
 		this.#retargeted = null;
@@ -270,7 +277,10 @@ class GridState {
 			}
 		} catch (error) {
 			console.error(id, error);
-			showErrorToast({ label: "Failed to load profile", error });
+			showErrorToast({
+				label: t("browse.grid.errors.loadProfileFailed"),
+				error,
+			});
 		} finally {
 			this.#resolvingIds.delete(id);
 		}
@@ -350,10 +360,11 @@ class GridState {
 			if (this.#generation.isStale(generation)) return;
 			console.error(err);
 			this.loading = false;
+			if (this.refreshing) this.refreshFailed = true;
 			if (opts?.automatic) return;
 			if (opts?.silent) {
 				showErrorToast({
-					label: "Failed to refresh profiles",
+					label: t("browse.grid.errors.refreshFailed"),
 					error: err,
 					onRetry: () =>
 						void this.refresh({

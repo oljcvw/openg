@@ -464,6 +464,8 @@ export type OutboundMessage = z.infer<typeof outboundMessageSchema>;
 export type MessageDraft = {
 	outbound: OutboundMessage | (() => Promise<OutboundMessage>);
 	optimistic: Message;
+	retryable?: () => boolean;
+	onDiscarded?: () => void;
 };
 
 export type SharedShapeMessage = Extract<

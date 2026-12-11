@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { emitMessageSent, FIRST_ROUTE_COMPILE_MS } from "./support/app";
 import {
-	backToChats,
+	backToInbox,
 	base,
 	listScroller,
 	openConversation,
@@ -65,8 +65,9 @@ async function openScrolledInbox(page: Page) {
 	await listScroller(page).evaluate((scroller, top) => {
 		scroller.scrollTop = top;
 	}, LIST_OFFSET);
+	await row(page, { href: READ_CONVERSATION }).scrollIntoViewIfNeeded();
 	const before = await listSnapshot(page);
-	expect(before.scrollTop).toBe(LIST_OFFSET);
+	expect(before.scrollTop).toBeGreaterThanOrEqual(LIST_OFFSET);
 	expect(before.rows.length).toBeGreaterThan(5);
 	return before;
 }
@@ -224,7 +225,7 @@ test.describe("the list a conversation covers on a phone", () => {
 			SHEET,
 		);
 		const paused = pauseMidSlide(page, { pane: SHEET });
-		await backToChats(page).click();
+		await backToInbox(page).click();
 		const edge = await paused;
 
 		await expectListPaintedInStrip(page, { width: Math.floor(edge) });
@@ -258,7 +259,7 @@ test.describe("the list a conversation covers on a phone", () => {
 		expect(await listIsRendered(page)).toBe(false);
 
 		const paused = pauseMidSlide(page, { pane: SHEET });
-		await backToChats(page).click();
+		await backToInbox(page).click();
 		await paused;
 		expect(await listSnapshot(page)).toEqual(before);
 
@@ -302,7 +303,7 @@ test.describe("the list a conversation covers on a phone", () => {
 		await expect(base(page)).toHaveCSS("content-visibility", "hidden");
 		expect(await listIsRendered(page)).toBe(false);
 
-		await backToChats(page).click();
+		await backToInbox(page).click();
 		await expect(sheet(page)).toHaveCount(0);
 		expect(await listSnapshot(page)).toEqual(before);
 	});
@@ -343,7 +344,7 @@ test.describe("the list a conversation covers on a phone", () => {
 			reactions: [],
 			replyToMessage: null,
 		});
-		await backToChats(page).click();
+		await backToInbox(page).click();
 		await expect(sheet(page)).toHaveCount(0);
 
 		const late = row(page, { href: `/chat/${QUIET_CONVERSATION_ID}` });
@@ -360,9 +361,9 @@ test("wide screens keep the list rendered beside an open conversation", async ({
 	page,
 }) => {
 	await page.setViewportSize(WIDE);
-	await openInbox(page);
+	await openInbox(page, { platform: "macos" });
 	await rows(page).nth(1).click();
-	await backToChats(page).waitFor();
+	await backToInbox(page).waitFor();
 
 	expect(await listIsRendered(page)).toBe(true);
 });

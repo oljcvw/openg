@@ -14,7 +14,7 @@ const HINT = "Double tap to";
 const CHIP = 'img[alt="Fire reaction"]';
 
 async function openConversation(page: Page) {
-	await installTauriShim(page);
+	await installTauriShim(page, { platform: "macos" });
 	await page.goto(CONVERSATION);
 	await page.locator(MESSAGE_ROW).first().waitFor({ timeout: 60_000 });
 }
@@ -32,14 +32,32 @@ test.describe("with a cursor", () => {
 		await openConversation(page);
 		await reactable(page).click({ button: "right" });
 
-		const react = page.getByRole("button", REACT_BUTTON);
+		const react = page.getByRole("menuitem", REACT_BUTTON);
 		await expect(react).toBeVisible();
 		await expect(page.getByText(HINT)).toBeHidden();
 
 		await react.click();
 
-		await expect(page.getByRole("button", REACT_BUTTON)).toBeHidden();
+		await expect(page.getByRole("menuitem", REACT_BUTTON)).toBeHidden();
 		await expect(reactable(page).locator(CHIP)).toBeVisible();
+	});
+
+	test("a reaction stays out of text selection while its bubble can be selected", async ({
+		page,
+	}) => {
+		await openConversation(page);
+		const chip = page.locator(CHIP).first();
+		await chip.waitFor();
+
+		const selectable = await chip.evaluate((image) =>
+			[
+				image.closest('[data-slot="message-bubble"]'),
+				image.parentElement,
+				image,
+			].map((part) => part && getComputedStyle(part).userSelect),
+		);
+
+		expect(selectable).toEqual(["text", "none", "none"]);
 	});
 
 	test("our own message offers no reaction, in the menu or otherwise", async ({
@@ -55,8 +73,10 @@ test.describe("with a cursor", () => {
 
 		await own.click({ button: "right" });
 
-		await expect(page.getByRole("button", { name: "Reply" })).toBeVisible();
-		await expect(page.getByRole("button", REACT_BUTTON)).toHaveCount(0);
+		await expect(
+			page.getByRole("menuitem", { name: "Reply" }),
+		).toBeVisible();
+		await expect(page.getByRole("menuitem", REACT_BUTTON)).toHaveCount(0);
 		await expect(page.getByText(HINT)).toBeHidden();
 	});
 });
@@ -73,11 +93,11 @@ test("the menu header follows the pointer in use: a finger gets the double-tap h
 	await bubble.dispatchEvent("contextmenu");
 
 	await expect(page.getByText(HINT)).toBeVisible();
-	await expect(page.getByRole("button", REACT_BUTTON)).toBeHidden();
+	await expect(page.getByRole("menuitem", REACT_BUTTON)).toBeHidden();
 
 	await hoverPen({ page, target: page.getByText(HINT) });
 
-	await expect(page.getByRole("button", REACT_BUTTON)).toBeVisible();
+	await expect(page.getByRole("menuitem", REACT_BUTTON)).toBeVisible();
 	await expect(page.getByText(HINT)).toBeHidden();
 });
 

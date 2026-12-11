@@ -38,7 +38,7 @@ test("location sharing loads maps on demand and preserves the searched and panne
 			body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#ddd"/></svg>',
 		});
 	});
-	await installTauriShim(page);
+	await installTauriShim(page, { platform: "macos" });
 	await seedPreferences(page, { preferences: { geohash: DEMO_GEOHASH } });
 	await page.goto(DEMO_CONVERSATION);
 	await places.start();
@@ -61,12 +61,10 @@ test("location sharing loads maps on demand and preserves the searched and panne
 	expect(tileRequests).toBe(0);
 	for (let opening = 0; opening < 2; opening++) {
 		await location.click();
-		await expect(
-			page.getByRole("tabpanel", { name: "Location", exact: true }),
-		).toHaveAccessibleDescription(
+		await expect(map).toBeVisible();
+		await expect(map).toHaveAccessibleDescription(
 			"Drag the map to place the pin on the location you want to share.",
 		);
-		await expect(map).toBeVisible();
 		await expect
 			.poll(async () => (await map.boundingBox())?.height ?? 0)
 			.toBeGreaterThan(200);
@@ -77,10 +75,10 @@ test("location sharing loads maps on demand and preserves the searched and panne
 			await page.getByRole("tab", { name: "Media", exact: true }).click();
 	}
 	const initialBounds = (await map.boundingBox())!;
-	await page.getByPlaceholder("Search places...").fill("Paris");
+	await page.getByPlaceholder("Search places…").fill("Paris");
 	const viewportWithSearchKeyboard = { width: 420, height: 500 };
 	await page.setViewportSize(viewportWithSearchKeyboard);
-	await page.getByRole("button", { name: "Paris France" }).click();
+	await page.getByRole("option", { name: "Paris France" }).click();
 	await expect.poll(pinOffsetFromCenter).toBeLessThan(3);
 	await page.setViewportSize({ width: 420, height: 800 });
 	await expect
@@ -110,7 +108,7 @@ test("location sharing loads maps on demand and preserves the searched and panne
 	await expect
 		.poll(async () => (await map.boundingBox())?.height ?? 0)
 		.toBeGreaterThanOrEqual(192);
-	await page.getByPlaceholder("Search places...").click({ trial: true });
+	await page.getByPlaceholder("Search places…").click({ trial: true });
 	await send.click({ trial: true });
 	await page.setViewportSize({ width: 420, height: 800 });
 	await expect

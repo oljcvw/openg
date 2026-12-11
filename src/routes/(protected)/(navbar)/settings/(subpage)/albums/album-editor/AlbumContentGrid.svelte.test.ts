@@ -1,9 +1,19 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, within } from "@testing-library/svelte";
-import { afterEach, describe, expect, it } from "vitest";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	within,
+} from "@testing-library/svelte";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { albumProcessingPlaceholderUrl } from "#lib/demo/mock/albums.ts";
+import { slot } from "#lib/i18n/fixtures/dom.ts";
+import { PSEUDO_MESSAGE } from "#lib/i18n/fixtures/pseudo-message.ts";
+import { setLocale, SOURCE_LOCALE } from "#lib/i18n/index.ts";
+import { runningOn } from "#lib/test/platform.ts";
 import type { AlbumContent } from "#lib/model/messaging/albums.ts";
 import {
 	getAlbumUploads,
@@ -23,7 +33,6 @@ function limitsOf({
 }): UploadLimits {
 	return {
 		maxContentSize: 10_000_000,
-		maxContentSizeHumanReadable: "10 MB",
 		maxContentItemsPerAlbum: photos,
 		maxVideosPerAlbum: videos,
 	};
@@ -51,6 +60,12 @@ const processingVideo: AlbumContent = {
 	rejectionId: null,
 };
 
+async function expectAddTileIgnoresClicks(tile: HTMLElement): Promise<void> {
+	expect(tile.getAttribute("aria-disabled")).toBe("true");
+	await fireEvent.click(tile);
+	expect(screen.queryByRole("dialog"), "the sheet stays closed").toBeNull();
+}
+
 function cells(container: HTMLElement): HTMLElement[] {
 	return [
 		...container.querySelectorAll<HTMLElement>(
@@ -59,7 +74,14 @@ function cells(container: HTMLElement): HTMLElement[] {
 	];
 }
 
-afterEach(() => cleanup());
+beforeEach(() => {
+	runningOn("windows");
+});
+
+afterEach(async () => {
+	cleanup();
+	await setLocale({ locale: SOURCE_LOCALE });
+});
 
 describe("album content grid", () => {
 	it("shows a processing item as pending media instead of the placeholder media, keeping Remove", () => {
@@ -194,7 +216,7 @@ describe("album content grid", () => {
 		).toBeTruthy();
 	});
 
-	it("disables adding while a save runs", () => {
+	it("disables adding while a save runs", async () => {
 		const { getByRole } = render(AlbumContentGrid, {
 			props: {
 				uploads,
@@ -209,13 +231,13 @@ describe("album content grid", () => {
 			},
 		});
 
-		expect(
+		await expectAddTileIgnoresClicks(
 			getByRole("button", { name: "Add photos or videos" }),
-		).toHaveProperty("disabled", true);
+		);
 	});
 
 	it("keeps adding open for a video once the album holds every photo it can", () => {
-		const { container } = render(AlbumContentGrid, {
+		const { getByRole } = render(AlbumContentGrid, {
 			props: {
 				uploads,
 				albumId: 903,
@@ -232,12 +254,14 @@ describe("album content grid", () => {
 		});
 
 		expect(
-			container.querySelector('[data-slot="add-tile"]'),
-		).toHaveProperty("disabled", false);
+			getByRole("button", { name: "Add photos or videos" }).getAttribute(
+				"aria-disabled",
+			),
+		).toBe("false");
 	});
 
-	it("stops adding once the album holds every photo and video it can", () => {
-		const { container } = render(AlbumContentGrid, {
+	it("stops adding once the album holds every photo and video it can", async () => {
+		const { getByRole } = render(AlbumContentGrid, {
 			props: {
 				uploads,
 				albumId: 903,
@@ -254,25 +278,28 @@ describe("album content grid", () => {
 			},
 		});
 
+		await expectAddTileIgnoresClicks(
+			getByRole("button", { name: "Add photos or videos" }),
+		);
+		const unknownLimits = render(AlbumContentGrid, {
+			props: {
+				uploads,
+				albumId: 903,
+				content: [readyPhoto],
+				pending: [],
+				removed: [],
+				saving: false,
+				limits: null,
+				onToggleRemoved: () => {},
+				onReorder: () => {},
+			},
+		});
 		expect(
-			container.querySelector('[data-slot="add-tile"]'),
-		).toHaveProperty("disabled", true);
-		expect(
-			render(AlbumContentGrid, {
-				props: {
-					uploads,
-					albumId: 903,
-					content: [readyPhoto],
-					pending: [],
-					removed: [],
-					saving: false,
-					limits: null,
-					onToggleRemoved: () => {},
-					onReorder: () => {},
-				},
-			}).container.querySelector('[data-slot="add-tile"]'),
+			within(unknownLimits.container)
+				.getByRole("button", { name: "Add photos or videos" })
+				.getAttribute("aria-disabled"),
 			"unknown limits leave adding open",
-		).toHaveProperty("disabled", false);
+		).toBe("false");
 	});
 
 	it("stops adding from the empty state when the album is full", () => {
@@ -313,6 +340,10 @@ describe("album content grid", () => {
 		expect(
 			container.querySelector('[data-slot="media-slot-grid"]'),
 		).toBeNull();
+		expect(slot("empty-title").textContent.trim()).toBe("No Media Yet");
+		expect(slot("empty-description").textContent.trim()).toBe(
+			"Photos and videos you add appear here.",
+		);
 		expect(
 			getByRole("button", { name: "Add photos or videos" }),
 		).toBeTruthy();
@@ -345,5 +376,69 @@ describe("album content grid", () => {
 		expect(
 			getByRole("button", { name: "Keep album video in slot 2" }),
 		).toBeTruthy();
+	});
+
+	it("names its slots and the add tile in the active locale", async () => {
+		const { container, getByRole } = render(AlbumContentGrid, {
+			props: {
+				uploads,
+				albumId: 903,
+				content: [readyPhoto, processingVideo],
+				pending: [
+					{ key: "a", kind: "photo" },
+				] satisfies PendingUpload[],
+				removed: [processingVideo.contentId],
+				saving: false,
+				limits: null,
+				onToggleRemoved: () => {},
+				onReorder: () => {},
+			},
+		});
+		const photo = getByRole("img", { name: "Album photo in slot 1" });
+		const remove = getByRole("button", {
+			name: "Remove album photo in slot 1",
+		});
+		const keep = getByRole("button", {
+			name: "Keep album video in slot 2",
+		});
+		const add = getByRole("button", { name: "Add photos or videos" });
+
+		await setLocale({ locale: "en-XA" });
+
+		const [uploadingCell, , processingCell] = cells(container);
+		expect(
+			uploadingCell?.querySelector('[data-slot="media-image-pending"]')
+				?.ariaLabel,
+		).toMatch(PSEUDO_MESSAGE);
+		expect(
+			processingCell?.querySelector('[data-slot="media-image-pending"]')
+				?.ariaLabel,
+		).toMatch(PSEUDO_MESSAGE);
+		expect(photo.getAttribute("alt")).toMatch(PSEUDO_MESSAGE);
+		expect(remove.getAttribute("aria-label")).toMatch(PSEUDO_MESSAGE);
+		expect(keep.getAttribute("aria-label")).toMatch(PSEUDO_MESSAGE);
+		expect(add.textContent.trim()).toMatch(PSEUDO_MESSAGE);
+	});
+
+	it("titles its empty state in the active locale", async () => {
+		render(AlbumContentGrid, {
+			props: {
+				uploads,
+				albumId: 903,
+				content: [],
+				pending: [],
+				removed: [],
+				saving: false,
+				limits: null,
+				onToggleRemoved: () => {},
+				onReorder: () => {},
+			},
+		});
+
+		await setLocale({ locale: "en-XA" });
+
+		for (const name of ["empty-title", "empty-description"]) {
+			expect(slot(name).textContent.trim()).toMatch(PSEUDO_MESSAGE);
+		}
 	});
 });

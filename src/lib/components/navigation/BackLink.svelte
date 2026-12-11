@@ -1,17 +1,18 @@
 <script lang="ts">
-	import { afterNavigate } from "$app/navigation";
+	import { afterNavigate, beforeNavigate } from "$app/navigation";
 	import { onMount } from "svelte";
 	import { tinykeys } from "tinykeys";
 	import type { HTMLAnchorAttributes } from "svelte/elements";
 
+	import { t } from "#lib/i18n/index.ts";
 	import { runBackGestureHandlers } from "#lib/platform/back-gesture-event.svelte.ts";
-	import { canGoBack, returnTo } from "#lib/util/history.ts";
+	import { goBack } from "#lib/util/history.ts";
 	import { isPlainClick } from "#lib/util/plain-click.ts";
 	import { escapeMeansBack } from "./escape-back";
 
 	let {
 		href,
-		label = "Back",
+		label,
 		children,
 		...rest
 	}: Omit<HTMLAnchorAttributes, "href" | "onclick"> & {
@@ -24,6 +25,12 @@
 
 	afterNavigate(() => {
 		leaving = false;
+	});
+
+	beforeNavigate(({ complete }) => {
+		complete.catch(() => {
+			leaving = false;
+		});
 	});
 
 	onMount(() =>
@@ -41,16 +48,14 @@
 	{...rest}
 	bind:this={anchor}
 	{href}
-	aria-label={label}
+	aria-label={label ?? t("shell.backLink.a11y.label")}
 	aria-keyshortcuts="Escape"
 	onclick={(event) => {
 		if (!isPlainClick(event)) return;
 		event.preventDefault();
 		if (leaving) return;
 		leaving = true;
-
-		if (canGoBack()) history.back();
-		else returnTo(href);
+		goBack({ fallback: href });
 	}}
 >
 	{@render children?.()}

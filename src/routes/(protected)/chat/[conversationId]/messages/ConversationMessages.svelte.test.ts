@@ -2,8 +2,13 @@
 
 import { cleanup, render } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+	closeScreenLanding,
+	openScreenLanding,
+} from "#lib/components/navigation/stack/screen-root.ts";
+import { runningOn } from "#lib/test/platform.ts";
 import type { OptimisticMessage } from "../merge-messages";
 import ConversationMessages from "./ConversationMessages.svelte";
 
@@ -31,6 +36,10 @@ vi.mock("./ConversationPaginationSentinel.svelte", () => ({
 vi.mock("#lib/components/feedback/DataRefreshControl.svelte", () => ({
 	default: () => ({ scrollToRest: () => {} }),
 }));
+
+beforeEach(() => {
+	runningOn("android");
+});
 
 const OUR_PROFILE_ID = 1;
 const PEER_PROFILE_ID = 7;
@@ -72,7 +81,7 @@ async function mountConversation({
 	});
 	box.current = state;
 	const { container, rerender } = render(ConversationMessages, {
-		props: { composerHeight: 0 },
+		props: { composerHeight: 0, lockHintShowing: false },
 	});
 	const scroller = container.querySelector(
 		'[data-slot="messages-scroller"]',
@@ -105,6 +114,10 @@ async function mountConversation({
 		},
 		async resizeComposer(composerHeight: number) {
 			await rerender({ composerHeight });
+			await tick();
+		},
+		async showLockHint(lockHintShowing: boolean) {
+			await rerender({ lockHintShowing });
 			await tick();
 		},
 		scrollDownButton: () =>
@@ -242,6 +255,35 @@ describe("the new-messages badge", () => {
 	});
 });
 
+describe("the button that scrolls to the newest message", () => {
+	afterEach(cleanup);
+
+	it("steps aside for the lock hint of a voice message", async () => {
+		const screen = await mountConversation({
+			messages: [message({ timestamp: 1000 })],
+		});
+		await screen.scrollAwayFromFloor();
+		expect(screen.scrollDownButton()).not.toBeNull();
+
+		await screen.showLockHint(true);
+		await vi.waitFor(() => expect(screen.scrollDownButton()).toBeNull());
+		await screen.showLockHint(false);
+
+		expect(screen.scrollDownButton()).not.toBeNull();
+	});
+
+	it("stays away at the newest message while the hint comes and goes", async () => {
+		const screen = await mountConversation({
+			messages: [message({ timestamp: 1000 })],
+		});
+
+		await screen.showLockHint(true);
+		await screen.showLockHint(false);
+
+		expect(screen.scrollDownButton()).toBeNull();
+	});
+});
+
 describe("holding the floor through a composer resize", () => {
 	afterEach(() => {
 		cleanup();
@@ -291,5 +333,56 @@ describe("holding the floor through a composer resize", () => {
 		await conversation.resizeComposer(20);
 
 		expect(conversation.scroller.scrollTop).toBe(614);
+	});
+});
+
+describe("landing back on a conversation", () => {
+	afterEach(cleanup);
+
+	it("holds the landing picture until the messages have loaded and come to rest", async () => {
+		const state: FakeConversationState = $state({
+			conversationId: "a:1",
+			ourProfileId: OUR_PROFILE_ID,
+			messages: [message({ timestamp: 1000 })],
+			loading: true,
+			refreshing: false,
+			error: null,
+		});
+		box.current = state;
+		const landing = openScreenLanding();
+		render(ConversationMessages, {
+			props: { composerHeight: 0, lockHintShowing: false },
+		});
+		closeScreenLanding(landing);
+		const released = vi.fn();
+		void landing.released().then(released);
+
+		await tick();
+		await tick();
+		expect(released).not.toHaveBeenCalled();
+
+		state.loading = false;
+		await vi.waitFor(() => expect(released).toHaveBeenCalledOnce());
+	});
+
+	it("lets the landing go when the conversation closes before it loads", async () => {
+		const state: FakeConversationState = $state({
+			conversationId: "a:1",
+			ourProfileId: OUR_PROFILE_ID,
+			messages: [],
+			loading: true,
+			refreshing: false,
+			error: null,
+		});
+		box.current = state;
+		const landing = openScreenLanding();
+		render(ConversationMessages, {
+			props: { composerHeight: 0, lockHintShowing: false },
+		});
+		closeScreenLanding(landing);
+
+		cleanup();
+
+		await expect(landing.released()).resolves.toBeUndefined();
 	});
 });

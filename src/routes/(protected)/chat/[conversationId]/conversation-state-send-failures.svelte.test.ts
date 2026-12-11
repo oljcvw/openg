@@ -42,6 +42,7 @@ vi.mock("#lib/ws.svelte.ts", async (importOriginal) => ({
 
 import { ApiError } from "#lib/api/api-error.ts";
 import { Drafts } from "#lib/chat/drafts.svelte.ts";
+import { runningOn } from "#lib/test/platform.ts";
 import type { LocationLease } from "#lib/entitlements/honduras-hold.ts";
 import type {
 	Message,
@@ -53,6 +54,10 @@ import { ConversationState } from "./conversation-state.svelte";
 const CONVERSATION_ID = "1:2";
 const OUR_ID = 1;
 const PEER_ID = 2;
+
+beforeEach(() => {
+	runningOn("windows");
+});
 
 const profile = {
 	distance: null,
@@ -198,16 +203,8 @@ describe("ConversationState send failures", () => {
 		await flush();
 
 		expect(offerBypassMock.mock.calls).toStrictEqual([
-			[
-				{
-					reason: "Daily expiring photo limit reached. Sending more requires a Grindr subscription.",
-				},
-			],
-			[
-				{
-					reason: "Daily expiring photo limit reached. Sending more requires a Grindr subscription.",
-				},
-			],
+			[{ reason: "chat.conversation.bypassReason.expiringPhotoLimit" }],
+			[{ reason: "chat.conversation.bypassReason.expiringPhotoLimit" }],
 		]);
 		expect(state.messages.map((m) => m.status)).toStrictEqual([
 			"error",

@@ -1,7 +1,10 @@
-import { cleanup, render } from "@testing-library/svelte";
+import { cleanup, render, screen } from "@testing-library/svelte";
 import { flushSync, tick } from "svelte";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { rendered } from "#lib/grid/grid-test-helpers.ts";
+import { t } from "#lib/i18n/index.ts";
+import { runningOn } from "#lib/test/platform.ts";
 import type { GridProfile } from "#lib/grid/grid.ts";
 import GridPage from "./+page.svelte";
 import { revealedGridScrollTop } from "./grid-reveal";
@@ -16,7 +19,10 @@ class FakeGridState {
 	refreshing = false;
 	paging = { running: false, failure: null, armToken: "" };
 	nextPage: number | null = null;
-	profiles: GridProfile[] = [];
+	profiles: GridProfile[] = Array.from(
+		{ length: REVEALED_INDEX + 1 },
+		(_, id) => rendered({ id }),
+	);
 	scrollY = SAVED_TOP;
 	revealProfileId: number | null = REVEALED_ID;
 	startOverListeners = new Set<() => void>();
@@ -50,6 +56,7 @@ class FakeGridState {
 }
 
 let fakeGrid = new FakeGridState();
+let hydratePreferences = vi.fn(() => Promise.resolve());
 
 vi.mock("#lib/grid/grid-state.svelte.ts", () => ({
 	get gridState() {
@@ -57,11 +64,13 @@ vi.mock("#lib/grid/grid-state.svelte.ts", () => ({
 	},
 }));
 vi.mock("#lib/app-data/preferences.svelte.ts", () => ({
-	hydratePreferences: () => Promise.resolve(),
+	hydratePreferences: () => hydratePreferences(),
 	preferencesSnapshot: () => ({ geohash: "u33dbc" }),
 }));
 vi.mock("./top-bar/TopBar.svelte", () => ({ default: () => {} }));
-vi.mock("./LocationEmpty.svelte", () => ({ default: () => {} }));
+vi.mock("#lib/components/location-chooser/LocationEmpty.svelte", () => ({
+	default: () => {},
+}));
 vi.mock("./EmptyGrid.svelte", () => ({ default: () => {} }));
 vi.mock("./GridProfileMiniCard.svelte", () => ({ default: () => {} }));
 vi.mock("#lib/components/feedback/DataRefreshControl.svelte", () => ({
@@ -108,11 +117,16 @@ async function loaded() {
 	await tick();
 }
 
+beforeEach(() => {
+	runningOn("android");
+});
+
 describe("the grid page", () => {
 	afterEach(() => {
 		cleanup();
 		vi.restoreAllMocks();
 		fakeGrid = new FakeGridState();
+		hydratePreferences = vi.fn(() => Promise.resolve());
 	});
 
 	it("reveals the profile handed back to the grid, by its index in the shared order", async () => {
@@ -157,5 +171,32 @@ describe("the grid page", () => {
 		cleanup();
 
 		expect(fakeGrid.startOverListeners.size).toBe(0);
+	});
+
+	it("offers a retry instead of a blank page when saved preferences cannot be read", async () => {
+		hydratePreferences = vi.fn(() =>
+			Promise.reject(new Error("preferences.data is corrupt")),
+		);
+		render(GridPage);
+
+		const retry = await screen.findByRole("button", {
+			name: t("common.actions.retry"),
+		});
+
+		expect(screen.getByText(t("feedback.appError.unknown"))).toBeDefined();
+		expect(document.querySelector('[data-slot="grid-cells"]')).toBeNull();
+
+		hydratePreferences = vi.fn(() => Promise.resolve());
+		retry.click();
+
+		await vi.waitFor(() => {
+			expect(
+				document.querySelector('[data-slot="grid-cells"]'),
+			).not.toBeNull();
+		});
+		expect(hydratePreferences).toHaveBeenCalledOnce();
+		expect(
+			screen.queryByRole("button", { name: t("common.actions.retry") }),
+		).toBeNull();
 	});
 });
