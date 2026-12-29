@@ -1,15 +1,15 @@
 mod encode;
 mod heif;
-mod source;
+pub(crate) mod source;
 
 use tauri::{AppHandle, Runtime};
 
-use crate::error::AppError;
+use crate::error::{AppError, MediaError};
 
+pub use encode::Thumbnail;
 use source::Format;
 
-const JPEG: &str = "image/jpeg";
-const DAMAGED: &str = "Unreadable or damaged photo";
+pub const JPEG: &str = "image/jpeg";
 
 #[cfg(target_os = "android")]
 pub use heif::plugin;
@@ -31,17 +31,10 @@ pub async fn normalize<R: Runtime>(
 		});
 	};
 
-	let source = if format == Format::Heif {
-		heif::decode(app, bytes).await?
-	} else {
-		off_thread(move || source::decode(format, &bytes))
-			.await?
-			.ok_or_else(|| AppError::Media(DAMAGED.to_owned()))?
-	};
-
+	let source = decode(app, format, bytes).await?;
 	let bytes = off_thread(move || encode::to_jpeg(source))
 		.await?
-		.ok_or_else(|| AppError::Media(DAMAGED.to_owned()))?;
+		.ok_or_else(damaged)?;
 
 	Ok(Photo {
 		bytes,
@@ -49,12 +42,45 @@ pub async fn normalize<R: Runtime>(
 	})
 }
 
-async fn off_thread<T: Send + 'static>(
+pub async fn thumbnail<R: Runtime>(
+	app: &AppHandle<R>,
+	bytes: Vec<u8>,
+) -> Result<Option<Thumbnail>, AppError> {
+	let Some(format) = source::sniff(&bytes) else {
+		return Ok(None);
+	};
+	let source = decode(app, format, bytes).await?;
+	off_thread(move || encode::to_thumbnail(source))
+		.await?
+		.ok_or_else(damaged)
+		.map(Some)
+}
+
+async fn decode<R: Runtime>(
+	app: &AppHandle<R>,
+	format: Format,
+	bytes: Vec<u8>,
+) -> Result<source::Source, AppError> {
+	if format == Format::Heif {
+		return heif::decode(app, bytes).await;
+	}
+	off_thread(move || source::decode(format, &bytes))
+		.await?
+		.ok_or_else(damaged)
+}
+
+fn damaged() -> AppError {
+	MediaError::PhotoDamaged.into()
+}
+
+pub(crate) async fn off_thread<T: Send + 'static>(
 	work: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, AppError> {
-	tokio::task::spawn_blocking(work)
-		.await
-		.map_err(|error| AppError::Media(error.to_string()))
+	tokio::task::spawn_blocking(work).await.map_err(|error| {
+		AppError::Media(MediaError::Io {
+			detail: error.to_string(),
+		})
+	})
 }
 
 #[cfg(test)]
@@ -151,11 +177,32 @@ mod tests {
 		)
 		.await;
 
-		assert!(matches!(refused, Err(AppError::Media(_))));
+		assert!(matches!(
+			refused,
+			Err(AppError::Media(MediaError::PhotoDamaged))
+		));
 	}
 
+	#[cfg(target_os = "macos")]
 	#[tokio::test]
-	async fn heic_is_refused_with_a_message_worth_showing_off_android() {
+	async fn heic_leaves_as_an_upright_jpeg_on_macos() {
+		let app = app();
+
+		let photo = normalize(
+			app.handle(),
+			include_bytes!("heif/fixtures/rotated.heic").to_vec(),
+			"image/heic".to_owned(),
+		)
+		.await
+		.expect("normalize");
+
+		assert_eq!(photo.content_type, JPEG);
+		assert_eq!(dimensions(&photo.bytes), (48, 96));
+	}
+
+	#[cfg(any(target_os = "linux", target_os = "windows"))]
+	#[tokio::test]
+	async fn heic_is_refused_as_unsupported_on_linux_and_windows() {
 		let app = app();
 		let mut heic = vec![0, 0, 0, 0x18];
 		heic.extend_from_slice(b"ftypheic");
@@ -164,11 +211,10 @@ mod tests {
 			normalize(app.handle(), heic, "image/heic".to_owned()).await;
 
 		match refused {
-			Err(AppError::Media(message)) => {
-				assert!(!message.is_empty());
-				assert!(!message.contains("Unreadable"), "{message}");
+			Err(AppError::Media(MediaError::HeicUnsupported)) => {}
+			Err(other) => {
+				panic!("expected HEIC to be unsupported, got {other}")
 			}
-			Err(other) => panic!("expected a media error, got {other}"),
 			Ok(photo) => {
 				panic!("expected a refusal, got {} bytes", photo.bytes.len())
 			}

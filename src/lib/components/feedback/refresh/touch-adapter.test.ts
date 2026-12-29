@@ -1,7 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { runningOn } from "#lib/test/platform.ts";
 import { makeModel, makeScrollable, touchEvent } from "./pull-test-helpers";
+import { scrollGeometry } from "./scroll-geometry";
 import { attachTouchPull } from "./touch-adapter";
+
+beforeEach(() => {
+	runningOn("windows");
+});
 
 describe("attachTouchPull", () => {
 	function setup({
@@ -24,6 +30,7 @@ describe("attachTouchPull", () => {
 
 	afterEach(() => {
 		document.body.innerHTML = "";
+		vi.unstubAllGlobals();
 	});
 
 	it("engages after slop, owns the gesture, arms and triggers on release", () => {
@@ -98,12 +105,32 @@ describe("attachTouchPull", () => {
 		boundary = 0;
 		leaf.dispatchEvent(touchEvent("touchmove", { y: 145 }));
 		expect(model.phase).toBe("idle");
-		leaf.dispatchEvent(touchEvent("touchmove", { y: 190 }));
+		const pullingMove = touchEvent("touchmove", { y: 190 });
+		const prevent = vi.spyOn(pullingMove, "preventDefault");
+		leaf.dispatchEvent(pullingMove);
 		expect(model.phase).toBe("pulling");
 		expect(model.displayPx).toBeGreaterThan(0);
+		expect(prevent).not.toHaveBeenCalled();
 		leaf.dispatchEvent(touchEvent("touchend", { y: 190 }));
 		expect(model.phase).toBe("idle");
 		detach();
+	});
+
+	it("blocks the browser's moves only for a finger that lands at the pull edge", () => {
+		const atEdge = setup();
+		const awayFromEdge = setup({ boundary: 50 });
+		const touchmoveOptions = (root: HTMLElement) => {
+			const addEventListener = vi.spyOn(root, "addEventListener");
+			root.dispatchEvent(touchEvent("touchstart", { y: 100 }));
+			return addEventListener.mock.calls.find(
+				([type]) => type === "touchmove",
+			)?.[2];
+		};
+
+		expect(touchmoveOptions(atEdge.root)).toEqual({ passive: false });
+		expect(touchmoveOptions(awayFromEdge.root)).toEqual({ passive: true });
+		atEdge.detach();
+		awayFromEdge.detach();
 	});
 
 	it("does not engage when a nested scroller owns the scroll", () => {
@@ -115,6 +142,57 @@ describe("attachTouchPull", () => {
 		leaf.dispatchEvent(touchEvent("touchstart", { y: 100 }));
 		leaf.dispatchEvent(touchEvent("touchmove", { y: 200 }));
 		expect(model.phase).toBe("idle");
+		detach();
+	});
+
+	it("leaves a drag from a no-pull area to the browser, while the rest of the list still pulls", () => {
+		const { model, onTrigger, root, leaf, detach } = setup();
+		const carousel = document.createElement("div");
+		const photo = document.createElement("img");
+		carousel.setAttribute("data-refresh-no-pull", "");
+		carousel.append(photo);
+		root.append(carousel);
+
+		photo.dispatchEvent(touchEvent("touchstart", { y: 100 }));
+		const move = touchEvent("touchmove", { y: 260 });
+		const prevent = vi.spyOn(move, "preventDefault");
+		photo.dispatchEvent(move);
+		photo.dispatchEvent(touchEvent("touchend", { y: 260 }));
+		expect(model.phase).toBe("idle");
+		expect(prevent).not.toHaveBeenCalled();
+		expect(onTrigger).not.toHaveBeenCalled();
+
+		leaf.dispatchEvent(touchEvent("touchstart", { y: 100 }));
+		leaf.dispatchEvent(touchEvent("touchmove", { y: 260 }));
+		leaf.dispatchEvent(touchEvent("touchend", { y: 260 }));
+		expect(onTrigger).toHaveBeenCalledOnce();
+		detach();
+	});
+
+	it("pulls once a drag from a no-pull area has scrolled the list back to its edge", () => {
+		const { model, onTrigger } = makeModel();
+		const root = document.createElement("div");
+		const carousel = document.createElement("div");
+		const photo = document.createElement("img");
+		carousel.setAttribute("data-refresh-no-pull", "");
+		carousel.append(photo);
+		root.append(carousel);
+		document.body.append(root);
+		let boundary = 150;
+		const detach = attachTouchPull(model, {
+			listenTarget: root,
+			scrollRoot: () => root,
+			boundaryDistance: () => boundary,
+			position: "top",
+		});
+
+		photo.dispatchEvent(touchEvent("touchstart", { y: 100 }));
+		photo.dispatchEvent(touchEvent("touchmove", { y: 250 }));
+		boundary = 0;
+		photo.dispatchEvent(touchEvent("touchmove", { y: 410 }));
+		expect(model.phase).toBe("armed");
+		photo.dispatchEvent(touchEvent("touchend", { y: 410 }));
+		expect(onTrigger).toHaveBeenCalledOnce();
 		detach();
 	});
 
@@ -185,6 +263,68 @@ describe("attachTouchPull", () => {
 		expect(model.phase).toBe("armed");
 		root.dispatchEvent(touchEvent("touchend", { id: 8, y: 260 }));
 		expect(onTrigger).toHaveBeenCalledOnce();
+		detach();
+	});
+
+	function setupAboveFloor({
+		devicePixelRatio,
+		rawGap,
+	}: {
+		devicePixelRatio: number;
+		rawGap: number;
+	}) {
+		vi.stubGlobal("devicePixelRatio", devicePixelRatio);
+		const { model, onTrigger } = makeModel();
+		const root = document.createElement("div");
+		const leaf = document.createElement("span");
+		root.appendChild(leaf);
+		document.body.appendChild(root);
+		makeScrollable(root, {
+			scrollHeight: 1167,
+			clientHeight: 674,
+			scrollTop: 493 - rawGap,
+		});
+		const detach = attachTouchPull(model, {
+			listenTarget: root,
+			scrollRoot: () => root,
+			boundaryDistance: scrollGeometry({
+				container: () => root,
+				position: () => "bottom",
+			}).boundaryDistance,
+			position: "bottom",
+		});
+		return { model, onTrigger, leaf, detach };
+	}
+
+	it.each([
+		{ devicePixelRatio: 1.25, rawGap: 1 },
+		{ devicePixelRatio: 1.5, rawGap: 1.33 },
+		{ devicePixelRatio: 2.625, rawGap: 1.33 },
+	])(
+		"pulls at a floor that rounds $rawGap px below the scroll range at a device pixel ratio of $devicePixelRatio",
+		(floor) => {
+			const { model, onTrigger, leaf, detach } = setupAboveFloor(floor);
+
+			leaf.dispatchEvent(touchEvent("touchstart", { y: 300 }));
+			leaf.dispatchEvent(touchEvent("touchmove", { y: 140 }));
+			expect(model.phase).toBe("armed");
+			leaf.dispatchEvent(touchEvent("touchend", { y: 140 }));
+
+			expect(onTrigger).toHaveBeenCalledOnce();
+			detach();
+		},
+	);
+
+	it("leaves the drag to native scrolling for a reader resting just past rounding above the floor", () => {
+		const { model, leaf, detach } = setupAboveFloor({
+			devicePixelRatio: 1.25,
+			rawGap: 2,
+		});
+
+		leaf.dispatchEvent(touchEvent("touchstart", { y: 300 }));
+		leaf.dispatchEvent(touchEvent("touchmove", { y: 140 }));
+
+		expect(model.phase).toBe("idle");
 		detach();
 	});
 

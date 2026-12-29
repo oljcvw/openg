@@ -2,13 +2,14 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import z from "zod";
 
-import { ApiError } from "$lib/api/api-error";
-import { asAppError } from "$lib/api/methods";
-import { tapTypeOrNoneSchema } from "$lib/model/interest/taps";
-import { mediaHashPublicSchema } from "$lib/model/media";
-import { apiResponseMessageSchema } from "$lib/model/messaging/messages";
-import { knownValueOrNull } from "$lib/model/tolerance";
-import { unixTimestampMsSchema, unmodeledSchema } from "$lib/model/types";
+import { ApiError } from "#lib/api/api-error.ts";
+import { asAppError, diagnosticMessage } from "#lib/api/methods.ts";
+import { demoSendCommand } from "#lib/demo/index.ts";
+import { tapTypeOrNoneSchema } from "#lib/model/interest/taps.ts";
+import { mediaHashPublicSchema } from "#lib/model/media.ts";
+import { apiResponseMessageSchema } from "#lib/model/messaging/messages.ts";
+import { knownValueOrNull } from "#lib/model/tolerance.ts";
+import { unixTimestampMsSchema, unmodeledSchema } from "#lib/model/types.ts";
 
 export const notificationEventSchema = z.object({
 	type: z.string(),
@@ -27,6 +28,21 @@ export const chatV1MessageSentEventSchema = notificationEventSchema.safeExtend({
 	type: z.literal("chat.v1.message_sent"),
 	payload: apiResponseMessageSchema,
 });
+
+export const chatV1MessageSentKindEventSchema =
+	notificationEventSchema.safeExtend({
+		type: z.literal("chat.v1.message_sent"),
+		payload: z.object({ conversationId: z.string(), type: z.string() }),
+	});
+
+export const chatV1RefreshDynamicEventSchema =
+	notificationEventSchema.safeExtend({
+		type: z.literal("chat.v1.refresh_dynamic"),
+		payload: z.object({
+			conversationId: z.string(),
+			messageType: z.string(),
+		}),
+	});
 
 export const chatV1ConversationDeleteEventSchema =
 	notificationEventSchema.safeExtend({
@@ -112,8 +128,16 @@ class WsState {
 	}
 
 	connect(): void {
+		if (__DEMO__) return;
 		invoke("ws_connect").catch((e: unknown) => {
 			console.error("[ws] connect failed", e);
+		});
+	}
+
+	async reconnect(): Promise<void> {
+		if (__DEMO__) return;
+		await invoke("ws_reconnect").catch((e: unknown) => {
+			console.error("[ws] reconnect failed", e);
 		});
 	}
 
@@ -128,6 +152,7 @@ class WsState {
 	}
 
 	send(type: string, payload: unknown): void {
+		if (__DEMO__) return;
 		invoke("ws_send", {
 			command: { type, ref_id: crypto.randomUUID(), payload },
 		}).catch((e: unknown) => {
@@ -135,18 +160,23 @@ class WsState {
 		});
 	}
 
-	sendCommand<T>({
+	async sendCommand<T>({
 		type,
 		payload,
 		responseSchema,
 		timeoutMs = 10_000,
+		refId,
 	}: {
 		type: string;
 		payload: unknown;
 		responseSchema: z.ZodType<T>;
 		timeoutMs?: number;
+		refId?: string;
 	}): Promise<T> {
-		const ref_id = crypto.randomUUID();
+		if (__DEMO__) {
+			return responseSchema.parse(demoSendCommand({ type, payload }));
+		}
+		const ref_id = refId ?? crypto.randomUUID();
 
 		return new Promise<T>((resolve, reject) => {
 			let unlisten: (() => void) | undefined;
@@ -178,11 +208,7 @@ class WsState {
 						error instanceof ApiError
 							? error
 							: new ApiError({
-									message:
-										asAppError(error)?.prettyMessage ??
-										(error instanceof Error
-											? error.message
-											: String(error)),
+									message: diagnosticMessage(error),
 									request,
 									kind: asAppError(error)?.kind ?? null,
 									cause: error,
@@ -282,3 +308,11 @@ class WsState {
 }
 
 export const ws = new WsState();
+
+export function stopListening(listeners: Promise<() => void>[]): void {
+	for (const listener of listeners) {
+		listener
+			.then((unlisten) => unlisten())
+			.catch((error) => console.error(error));
+	}
+}

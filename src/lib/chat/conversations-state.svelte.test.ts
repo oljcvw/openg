@@ -5,10 +5,10 @@ const {
 	markConversationAsReadMock,
 	setConversationPinnedMock,
 	setConversationMutedMock,
-	showErrorToastMock,
+	showErrorToast,
 	onIncomingMessage,
 	currentPage,
-	singleColumn,
+	narrow,
 	reconcileHandlers,
 	messageSentHandlers,
 	conversationDeleteHandlers,
@@ -17,26 +17,26 @@ const {
 	markConversationAsReadMock: vi.fn(() => Promise.resolve()),
 	setConversationPinnedMock: vi.fn(() => Promise.resolve()),
 	setConversationMutedMock: vi.fn(() => Promise.resolve()),
-	showErrorToastMock: vi.fn(),
+	showErrorToast: vi.fn(),
 	onIncomingMessage: vi.fn(),
 	currentPage: { route: { id: "/(protected)/chat" } },
-	singleColumn: { current: false },
+	narrow: { current: false },
 	reconcileHandlers: [] as (() => void | Promise<void>)[],
 	messageSentHandlers: [] as ((event: unknown) => void)[],
 	conversationDeleteHandlers: [] as ((event: unknown) => void)[],
 }));
 
 vi.mock("$app/state", () => ({ page: currentPage }));
-vi.mock("$lib/api/error-toast", () => ({ showErrorToast: showErrorToastMock }));
-vi.mock("$lib/api/messaging/conversations", () => ({
+vi.mock("#lib/api/error-toast.ts", () => ({ showErrorToast }));
+vi.mock("#lib/api/messaging/conversations.ts", () => ({
 	getConversations: getConversationsMock,
 	markConversationAsRead: markConversationAsReadMock,
 	deleteConversationForMe: vi.fn(() => Promise.resolve()),
 	setConversationPinned: setConversationPinnedMock,
 	setConversationMuted: setConversationMutedMock,
 }));
-vi.mock("$lib/util/breakpoints.svelte", () => ({ below: () => singleColumn }));
-vi.mock("$lib/util/reconcile", () => ({
+vi.mock("#lib/util/breakpoints.svelte.ts", () => ({ below: () => narrow }));
+vi.mock("#lib/util/reconcile.ts", () => ({
 	reconciler: {
 		subscribe(handler: () => void | Promise<void>) {
 			reconcileHandlers.push(handler);
@@ -44,8 +44,8 @@ vi.mock("$lib/util/reconcile", () => ({
 		},
 	},
 }));
-vi.mock("$lib/ws.svelte", async (importOriginal) => ({
-	...(await importOriginal<typeof import("$lib/ws.svelte")>()),
+vi.mock("#lib/ws.svelte.ts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("#lib/ws.svelte.ts")>()),
 	ws: {
 		on(eventType: string, _schema: unknown, handler: (e: unknown) => void) {
 			if (eventType === "chat.v1.message_sent")
@@ -57,12 +57,14 @@ vi.mock("$lib/ws.svelte", async (importOriginal) => ({
 	},
 }));
 
-import type { Conversation } from "$lib/model/messaging/conversations";
+import { runningOn } from "#lib/test/platform.ts";
+import type { Conversation } from "#lib/model/messaging/conversations.ts";
 import { ConversationsState } from "./conversations-state.svelte";
 import {
 	conversation,
 	deferred,
 	entryFor,
+	fromPeer,
 	incomingMessage,
 	microtasks,
 	OUR_ID,
@@ -78,10 +80,11 @@ beforeEach(() => {
 	vi.clearAllMocks();
 	localStorage.clear();
 	currentPage.route.id = "/(protected)/chat";
-	singleColumn.current = false;
+	narrow.current = false;
 	reconcileHandlers.length = 0;
 	messageSentHandlers.length = 0;
 	conversationDeleteHandlers.length = 0;
+	runningOn("android");
 });
 
 describe("ConversationsState initial load", () => {
@@ -130,57 +133,6 @@ describe("ConversationsState initial load", () => {
 	});
 });
 
-describe("ConversationsState incoming-message handler (P6.3)", () => {
-	async function stateAwayFromTheInbox(
-		overrides: Partial<Conversation["data"]> = {},
-	) {
-		currentPage.route.id = "/(protected)/(navbar)";
-		singleColumn.current = true;
-		getConversationsMock.mockResolvedValue({
-			entries: [conversation("a:1", 1000, overrides)],
-			nextPage: null,
-		});
-		const state = new ConversationsState({
-			ourProfileId: OUR_ID,
-			onIncomingMessage,
-		});
-		await settled(state);
-		return state;
-	}
-
-	it("hands an incoming message to the handler with its conversation", async () => {
-		const state = await stateAwayFromTheInbox();
-		const message = incomingMessage("a:1", 2000, PEER_ID);
-
-		emitMessageSent(message);
-
-		expect(onIncomingMessage).toHaveBeenCalledExactlyOnceWith({
-			message,
-			conversation: entryFor(state, "a:1"),
-		});
-	});
-
-	it("stays silent for a muted conversation", async () => {
-		await stateAwayFromTheInbox({ muted: true });
-
-		emitMessageSent(incomingMessage("a:1", 2000, PEER_ID));
-
-		expect(onIncomingMessage).not.toHaveBeenCalled();
-	});
-
-	it("stays silent while the conversations list is on screen", async () => {
-		const state = await stateAwayFromTheInbox();
-		currentPage.route.id = "/(protected)/chat";
-		onIncomingMessage.mockClear();
-
-		emitMessageSent(incomingMessage("a:1", 2000, PEER_ID));
-		await microtasks();
-
-		expect(onIncomingMessage).not.toHaveBeenCalled();
-		expect(entryFor(state, "a:1").data.unreadCount).toBe(1);
-	});
-});
-
 describe("ConversationsState unread accounting", () => {
 	async function inboxWith(entries: Conversation[]) {
 		getConversationsMock.mockResolvedValue({ entries, nextPage: null });
@@ -199,7 +151,7 @@ describe("ConversationsState unread accounting", () => {
 		state.noteListViewed();
 		expect(state.hasUnread).toBe(false);
 
-		emitMessageSent(incomingMessage("a:1", 2500, PEER_ID));
+		emitMessageSent(fromPeer("a:1", 2500));
 		await microtasks();
 
 		expect(entryFor(state, "a:1").data.unreadCount).toBe(2);
@@ -209,7 +161,7 @@ describe("ConversationsState unread accounting", () => {
 	it("counts a reply the row's clock has already passed", async () => {
 		const state = await inboxWith([conversation("a:1", 5000)]);
 
-		emitMessageSent(incomingMessage("a:1", 2000, PEER_ID));
+		emitMessageSent(fromPeer("a:1", 2000));
 		await microtasks();
 
 		expect(entryFor(state, "a:1").data.unreadCount).toBe(1);
@@ -218,7 +170,7 @@ describe("ConversationsState unread accounting", () => {
 	it("leaves the newer preview alone when an out-of-order message arrives", async () => {
 		const state = await inboxWith([conversation("a:1", 5000)]);
 
-		emitMessageSent(incomingMessage("a:1", 2000, PEER_ID));
+		emitMessageSent(fromPeer("a:1", 2000));
 		await microtasks();
 
 		const entry = entryFor(state, "a:1");
@@ -230,14 +182,8 @@ describe("ConversationsState unread accounting", () => {
 	it("counts two messages sharing a millisecond separately", async () => {
 		const state = await inboxWith([conversation("a:1", 1000)]);
 
-		emitMessageSent({
-			...incomingMessage("a:1", 2000, PEER_ID),
-			messageId: "m-first",
-		});
-		emitMessageSent({
-			...incomingMessage("a:1", 2000, PEER_ID),
-			messageId: "m-second",
-		});
+		emitMessageSent({ ...fromPeer("a:1", 2000), messageId: "m-first" });
+		emitMessageSent({ ...fromPeer("a:1", 2000), messageId: "m-second" });
 		await microtasks();
 
 		expect(entryFor(state, "a:1").data.unreadCount).toBe(2);
@@ -245,7 +191,7 @@ describe("ConversationsState unread accounting", () => {
 
 	it("counts a repeated delivery of the same message once", async () => {
 		const state = await inboxWith([conversation("a:1", 1000)]);
-		const message = incomingMessage("a:1", 2000, PEER_ID);
+		const message = fromPeer("a:1", 2000);
 
 		emitMessageSent(message);
 		emitMessageSent(message);
@@ -259,7 +205,9 @@ describe("ConversationsState unread accounting", () => {
 	it("ignores our own message when counting unread", async () => {
 		const state = await inboxWith([conversation("a:1", 5000)]);
 
-		emitMessageSent(incomingMessage("a:1", 2000, OUR_ID));
+		emitMessageSent(
+			incomingMessage("a:1", { timestamp: 2000, senderId: OUR_ID }),
+		);
 		await microtasks();
 
 		expect(entryFor(state, "a:1").data.unreadCount).toBe(0);
@@ -272,7 +220,7 @@ describe("ConversationsState unread accounting", () => {
 			nextPage: null,
 		});
 
-		emitMessageSent(incomingMessage("b:2", 3000, PEER_ID));
+		emitMessageSent(fromPeer("b:2", 3000));
 
 		await vi.waitFor(() =>
 			expect(entryFor(state, "b:2").data.unreadCount).toBe(1),
@@ -288,7 +236,9 @@ describe("ConversationsState unread accounting", () => {
 		getConversationsMock.mockReturnValueOnce(gate.promise);
 
 		for (const timestamp of [3000, 3001, 3002]) {
-			emitMessageSent(incomingMessage("b:2", timestamp, PEER_ID));
+			emitMessageSent(
+				incomingMessage("b:2", { timestamp, senderId: PEER_ID }),
+			);
 		}
 		await microtasks();
 		gate.resolve({
@@ -310,7 +260,7 @@ describe("ConversationsState unread accounting", () => {
 		getConversationsMock.mockReturnValueOnce(stale.promise);
 		const joined = state.ensureLoaded("c:3");
 
-		emitMessageSent(incomingMessage("b:2", 3000, PEER_ID));
+		emitMessageSent(fromPeer("b:2", 3000));
 
 		getConversationsMock.mockResolvedValue({
 			entries: [conversation("b:2", 3000), conversation("a:1", 1000)],
@@ -328,10 +278,10 @@ describe("ConversationsState unread accounting", () => {
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		const state = await inboxWith([conversation("a:1", 1000)]);
 		getConversationsMock.mockRejectedValueOnce(new Error("offline"));
-		const message = incomingMessage("b:2", 3000, PEER_ID);
+		const message = fromPeer("b:2", 3000);
 
 		emitMessageSent(message);
-		await vi.waitFor(() => expect(showErrorToastMock).toHaveBeenCalled());
+		await vi.waitFor(() => expect(showErrorToast).toHaveBeenCalled());
 
 		getConversationsMock.mockResolvedValue({
 			entries: [conversation("b:2", 3000), conversation("a:1", 1000)],
@@ -351,11 +301,11 @@ describe("ConversationsState unread accounting", () => {
 		getConversationsMock.mockClear();
 		getConversationsMock.mockRejectedValue(new Error("offline"));
 
-		emitMessageSent(incomingMessage("b:2", 3000, PEER_ID));
-		await vi.waitFor(() => expect(showErrorToastMock).toHaveBeenCalled());
+		emitMessageSent(fromPeer("b:2", 3000));
+		await vi.waitFor(() => expect(showErrorToast).toHaveBeenCalled());
 		await microtasks();
 
-		expect(showErrorToastMock).toHaveBeenCalledOnce();
+		expect(showErrorToast).toHaveBeenCalledOnce();
 		expect(getConversationsMock).toHaveBeenCalledOnce();
 		expect(state.entries).toHaveLength(1);
 		getConversationsMock.mockReset();
@@ -372,7 +322,7 @@ describe("ConversationsState unread accounting", () => {
 		getConversationsMock.mockReturnValueOnce(stale.promise);
 		const joined = state.ensureLoaded("c:3");
 
-		emitMessageSent(incomingMessage("b:2", 3000, PEER_ID));
+		emitMessageSent(fromPeer("b:2", 3000));
 
 		getConversationsMock.mockResolvedValue({
 			entries: [conversation("b:2", 3000), conversation("a:1", 1000)],
@@ -385,20 +335,20 @@ describe("ConversationsState unread accounting", () => {
 
 		expect(entryFor(state, "b:2").data.unreadCount).toBe(1);
 		expect(getConversationsMock).toHaveBeenCalledTimes(2);
-		expect(showErrorToastMock).not.toHaveBeenCalled();
+		expect(showErrorToast).not.toHaveBeenCalled();
 	});
 
 	it("leaves no badge on a conversation opened while its sync was in flight", async () => {
 		const state = await inboxWith([conversation("a:1", 1000)]);
 		currentPage.route.id = "/(protected)/(navbar)";
-		singleColumn.current = true;
+		narrow.current = true;
 		const gate = deferred<{
 			entries: Conversation[];
 			nextPage: number | null;
 		}>();
 		getConversationsMock.mockReturnValueOnce(gate.promise);
 
-		emitMessageSent(incomingMessage("b:2", 3000, PEER_ID));
+		emitMessageSent(fromPeer("b:2", 3000));
 		state.setActive("b:2");
 		gate.resolve({
 			entries: [conversation("b:2", 3000), conversation("a:1", 1000)],
@@ -409,7 +359,12 @@ describe("ConversationsState unread accounting", () => {
 		await microtasks();
 
 		expect(entryFor(state, "b:2").data.unreadCount).toBe(0);
-		expect(onIncomingMessage).not.toHaveBeenCalled();
+		expect(markConversationAsReadMock).toHaveBeenCalledWith({
+			conversationId: "b:2",
+		});
+		expect(onIncomingMessage).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({ inView: true }),
+		);
 	});
 
 	it("keeps the server count for a conversation the inbox had not loaded yet", async () => {
@@ -422,7 +377,7 @@ describe("ConversationsState unread accounting", () => {
 			nextPage: null,
 		});
 
-		emitMessageSent(incomingMessage("b:2", 3000, PEER_ID));
+		emitMessageSent(fromPeer("b:2", 3000));
 
 		await vi.waitFor(() =>
 			expect(entryFor(state, "b:2").data.unreadCount).toBe(4),
@@ -488,7 +443,7 @@ describe("ConversationsState markRead rollback (P1.9)", () => {
 		const markPromise = state.markRead("a:1");
 		expect(entryFor(state, "a:1").data.unreadCount).toBe(0);
 
-		emitMessageSent(incomingMessage("a:1", 2000, PEER_ID));
+		emitMessageSent(fromPeer("a:1", 2000));
 		expect(entryFor(state, "a:1").data.unreadCount).toBe(1);
 
 		gate.reject(new Error("mark-read failed"));
@@ -655,9 +610,9 @@ describe("ConversationsState paging failures", () => {
 
 		expect(state.paging.failure).toEqual(new Error("offline"));
 		expect(state.paging.running).toBe(false);
-		expect(showErrorToastMock).not.toHaveBeenCalledWith(
+		expect(showErrorToast).not.toHaveBeenCalledWith(
 			expect.objectContaining({
-				label: "Failed to load more conversations",
+				label: "Couldn’t load more conversations",
 			}),
 		);
 	});
@@ -701,5 +656,53 @@ describe("ConversationsState paging failures", () => {
 
 		expect(state.paging.failure).toBeNull();
 		expect(state.paging.armToken).not.toBe(wedged);
+	});
+});
+
+describe("ConversationsState refresh failures", () => {
+	async function inboxFailingNextRefresh() {
+		getConversationsMock.mockResolvedValueOnce({
+			entries: [conversation("a:1", 1000)],
+			nextPage: null,
+		});
+		const state = new ConversationsState({
+			ourProfileId: OUR_ID,
+			onIncomingMessage,
+		});
+		await settled(state);
+		getConversationsMock.mockClear();
+		getConversationsMock.mockRejectedValueOnce(new Error("offline"));
+		return state;
+	}
+
+	it("keeps the inbox without a toast when a reconcile fails", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const state = await inboxFailingNextRefresh();
+
+		await reconcileHandlers[0]?.();
+
+		expect(getConversationsMock).toHaveBeenCalledOnce();
+		expect(showErrorToast).not.toHaveBeenCalled();
+		expect(state.entries.map((e) => e.data.conversationId)).toEqual([
+			"a:1",
+		]);
+		vi.restoreAllMocks();
+	});
+
+	it("reports a pull-to-refresh failure", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		const state = await inboxFailingNextRefresh();
+
+		await state.refresh();
+
+		expect(showErrorToast).toHaveBeenCalledWith({
+			label: "Couldn’t refresh conversations",
+			error: expect.any(Error),
+			onRetry: expect.any(Function),
+		});
+		expect(state.entries.map((e) => e.data.conversationId)).toEqual([
+			"a:1",
+		]);
+		vi.restoreAllMocks();
 	});
 });

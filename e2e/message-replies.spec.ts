@@ -1,19 +1,27 @@
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import { installTauriShim, trackpadSwipe, TrustedTouch } from "./support/app";
+import type { SupportedPlatform } from "../src/lib/platform/os";
+import {
+	captureInvokes,
+	INCOMING_ROW,
+	installTauriShim,
+	MESSAGE_ROW,
+	trackpadSwipe,
+	TrustedTouch,
+} from "./support/app";
 
 const CONVERSATION = "/chat/100001:123456000";
 const WITH_AN_UNSENT_MESSAGE = "/chat/100009:123456000";
-const MESSAGE_ROW = '[role="button"][tabindex="0"]';
-// only an incoming row pads its end, and only incoming rows swipe rightward
-const INCOMING_ROW = `${MESSAGE_ROW}.pe-3`;
 const SCROLLER = '[data-slot="messages-scroller"]';
 const QUOTE = '[data-slot="message-quote"]';
 const REPLIABLE = "consectetur adipiscing elit";
 
 async function openConversation(
 	page: Page,
-	{ path = CONVERSATION, platform = "macos" } = {},
+	{
+		path = CONVERSATION,
+		platform,
+	}: { path?: string; platform: SupportedPlatform },
 ) {
 	await installTauriShim(page, { platform });
 	await page.goto(path);
@@ -25,11 +33,11 @@ async function replyToAMessage(page: Page) {
 		.locator(MESSAGE_ROW)
 		.filter({ hasText: REPLIABLE })
 		.click({ button: "right" });
-	await page.getByRole("button", { name: "Reply" }).click();
+	await page.getByRole("menuitem", { name: "Reply" }).click();
 }
 
 test("every message row occupies real space", async ({ page }) => {
-	await openConversation(page);
+	await openConversation(page, { platform: "macos" });
 	const rows = page.locator(MESSAGE_ROW);
 	const count = await rows.count();
 	expect(count).toBeGreaterThan(0);
@@ -41,7 +49,7 @@ test("every message row occupies real space", async ({ page }) => {
 });
 
 test("replying quotes the message it answers", async ({ page }) => {
-	await openConversation(page);
+	await openConversation(page, { platform: "macos" });
 	const quotesBefore = await page.locator(QUOTE).count();
 
 	await replyToAMessage(page);
@@ -52,13 +60,15 @@ test("replying quotes the message it answers", async ({ page }) => {
 	await page.getByRole("textbox").fill("quoting you");
 	await page.getByRole("textbox").press("Enter");
 
-	await expect(page.getByText("quoting you")).toBeVisible();
+	await expect(
+		page.getByText("quoting you").filter({ visible: true }),
+	).toBeVisible();
 	await expect(page.locator(QUOTE)).toHaveCount(quotesBefore + 1);
 	await expect(replyBar).toBeHidden();
 });
 
 test("cancelling a reply leaves the message unquoted", async ({ page }) => {
-	await openConversation(page);
+	await openConversation(page, { platform: "macos" });
 	const quotesBefore = await page.locator(QUOTE).count();
 
 	await replyToAMessage(page);
@@ -69,7 +79,9 @@ test("cancelling a reply leaves the message unquoted", async ({ page }) => {
 	await page.getByRole("textbox").fill("just a message");
 	await page.getByRole("textbox").press("Enter");
 
-	await expect(page.getByText("just a message")).toBeVisible();
+	await expect(
+		page.getByText("just a message").filter({ visible: true }),
+	).toBeVisible();
 	await expect(page.locator(QUOTE)).toHaveCount(quotesBefore);
 });
 
@@ -116,7 +128,7 @@ test("a lone sideways jump, the mouse signature, never moves the row", async ({
 test("a double click replies, on their message and on ours alike", async ({
 	page,
 }) => {
-	await openConversation(page);
+	await openConversation(page, { platform: "macos" });
 
 	// beside the bubble, where a double click cannot select a word instead
 	const incoming = page.locator(INCOMING_ROW).last();
@@ -155,21 +167,91 @@ test("a scroll that starts leaning sideways still reaches the conversation", asy
 
 // real touches only: synthetic PointerEvents skip the implicit capture that
 // once cancelled every touch drag
-test("a touch drag past the trigger replies on lift", async ({ page }) => {
-	await openConversation(page, { platform: "android" });
+async function swipeIncoming(page: Page, distancePx: number) {
 	const row = page.locator(INCOMING_ROW).last();
 	await row.scrollIntoViewIfNeeded();
 	const box = (await row.boundingBox())!;
+	const y = box.y + box.height / 2;
 	const touch = await TrustedTouch.attach(page);
-
 	await touch.drag(
 		page,
-		{ x: box.x + 60, y: box.y + box.height / 2 },
-		{ x: box.x + 200, y: box.y + box.height / 2 },
+		{ x: box.x + 60, y },
+		{ x: box.x + 60 + distancePx, y },
 		{ steps: 14, holdMs: 16 },
 	);
+}
+
+test("a touch drag past the trigger replies on lift", async ({ page }) => {
+	await openConversation(page, { platform: "android" });
+
+	await swipeIncoming(page, 140);
 
 	await expect(page.getByLabel("Cancel reply")).toBeVisible();
+});
+
+test("a touch platform's rows neither scroll sideways nor widen the conversation, and still reply to a swipe", async ({
+	page,
+}) => {
+	await openConversation(page, { platform: "android" });
+
+	const reached = await railOf(page.locator(MESSAGE_ROW)).evaluateAll(
+		(rails) =>
+			rails.map((rail) => {
+				rail.scrollLeft = rail.scrollWidth;
+				return rail.scrollLeft;
+			}),
+	);
+	expect(reached.length).toBeGreaterThan(0);
+	expect(new Set(reached)).toEqual(new Set([0]));
+
+	const row = page.locator(INCOMING_ROW).last();
+	await row.scrollIntoViewIfNeeded();
+	const rest = (await row.boundingBox())!;
+	const y = rest.y + rest.height / 2;
+	const touch = await TrustedTouch.attach(page);
+	await touch.drag(
+		page,
+		{ x: rest.x + 60, y },
+		{ x: rest.x + 200, y },
+		{ steps: 14, holdMs: 16, release: false },
+	);
+
+	expect((await row.boundingBox())!.x).toBeGreaterThan(rest.x + 64);
+	expect(
+		await page
+			.locator(SCROLLER)
+			.evaluate(
+				(scroller) => scroller.scrollWidth - scroller.clientWidth,
+			),
+	).toBe(0);
+
+	await touch.end();
+
+	await expect(page.getByLabel("Cancel reply")).toBeVisible();
+});
+
+test("a touch drag taps the actuator as it passes the trigger, once", async ({
+	page,
+}) => {
+	await openConversation(page, { platform: "android" });
+	const taps = await captureInvokes(page, "play_haptic");
+
+	await swipeIncoming(page, 140);
+
+	await expect(page.getByLabel("Cancel reply")).toBeVisible();
+	expect(await taps()).toEqual([{ kind: "threshold" }]);
+});
+
+test("a touch drag that stops short of the trigger taps nothing", async ({
+	page,
+}) => {
+	await openConversation(page, { platform: "android" });
+	const taps = await captureInvokes(page, "play_haptic");
+
+	await swipeIncoming(page, 40);
+
+	await expect(page.getByLabel("Cancel reply")).toHaveCount(0);
+	expect(await taps()).toHaveLength(0);
 });
 
 test("a vertical touch drag scrolls instead of replying", async ({ page }) => {
@@ -194,7 +276,10 @@ test("a vertical touch drag scrolls instead of replying", async ({ page }) => {
 });
 
 test("an unsent message offers no reply", async ({ page }) => {
-	await openConversation(page, { path: WITH_AN_UNSENT_MESSAGE });
+	await openConversation(page, {
+		platform: "macos",
+		path: WITH_AN_UNSENT_MESSAGE,
+	});
 
 	const unsent = page
 		.locator(MESSAGE_ROW)
@@ -202,10 +287,10 @@ test("an unsent message offers no reply", async ({ page }) => {
 	await expect(unsent).toHaveCount(1);
 	await unsent.click({ button: "right" });
 
-	await expect(page.getByRole("button", { name: "Report" })).toBeVisible();
-	await expect(page.getByRole("button", { name: "Reply" })).toHaveCount(0);
+	await expect(page.getByRole("menuitem", { name: "Report" })).toHaveCount(0);
+	await expect(page.getByRole("menuitem", { name: "Reply" })).toHaveCount(0);
 	await expect(
-		page.getByRole("button", { name: "React with fire" }),
+		page.getByRole("menuitem", { name: "React with fire" }),
 	).toHaveCount(0);
 	await expect(page.getByText("Double tap to")).toBeHidden();
 });

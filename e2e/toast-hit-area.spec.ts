@@ -1,6 +1,9 @@
 import { expect, type Page, test } from "@playwright/test";
 
+import { DEV_SERVER_URL } from "../playwright.config";
 import { installTauriShim } from "./support/app";
+
+test.use({ baseURL: DEV_SERVER_URL });
 
 const BELOW_CARD_PX = 40;
 const TOAST = "[data-sonner-toast]";
@@ -34,7 +37,7 @@ async function showPinnedToast(
 
 test.describe("a toast that cannot be swiped away", () => {
 	test.beforeEach(async ({ page }) => {
-		await installTauriShim(page);
+		await installTauriShim(page, { platform: "macos" });
 		await page.goto("/");
 		await showPinnedToast(page);
 	});

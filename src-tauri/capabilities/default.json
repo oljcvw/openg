@@ -8,68 +8,39 @@
 	"permissions": [
 		"core:default",
 		"os:default",
+		"opener:default",
 		{
-			"identifier": "fs:allow-exists",
+			"identifier": "opener:allow-open-url",
 			"allow": [
 				{
-					"path": "$APPLOCALDATA/preferences.data"
-				}
-			]
-		},
-		{
-			"identifier": "fs:allow-read-file",
-			"allow": [
-				{
-					"path": "$APPLOCALDATA/preferences.data"
+					"url": "geo:*"
 				}
 			],
 			"deny": [
 				{
-					"path": "$APPLOCALDATA/credentials/**"
-				}
-			]
-		},
-		{
-			"identifier": "fs:allow-write-file",
-			"allow": [
-				{
-					"path": "$APPLOCALDATA/preferences.data"
+					"url": "http://tauri.localhost*"
 				},
 				{
-					"path": "$APPLOCALDATA/preferences.data.tmp"
-				}
-			]
-		},
-		{
-			"identifier": "fs:allow-rename",
-			"allow": [
-				{
-					"path": "$APPLOCALDATA/preferences.data"
+					"url": "https://tauri.localhost*"
 				},
 				{
-					"path": "$APPLOCALDATA/preferences.data.tmp"
-				}
-			]
-		},
-		{
-			"identifier": "fs:allow-remove",
-			"allow": [
+					"url": "https://app.opengrind.org*"
+				},
 				{
-					"path": "$APPLOCALDATA/preferences.data"
-				}
-			]
-		},
-		{
-			"identifier": "fs:allow-mkdir",
-			"allow": [
+					"url": "http://ogmedia.localhost*"
+				},
 				{
-					"path": "$APPLOCALDATA"
+					"url": "https://ogmedia.localhost*"
+				},
+				{
+					"url": "http://localhost*"
+				},
+				{
+					"url": "http://127.0.0.1*"
 				}
 			]
 		},
-		"opener:default",
 		"clipboard-manager:default",
-		"clipboard-manager:allow-write-text",
-		"dialog:allow-open"
+		"clipboard-manager:allow-write-text"
 	]
 }

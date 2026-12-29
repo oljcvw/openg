@@ -1,25 +1,29 @@
 <script lang="ts">
-	import { page } from "$app/state";
-	import ImageIcon from "phosphor-svelte/lib/ImageIcon";
-	import PlusIcon from "phosphor-svelte/lib/PlusIcon";
 	import { toast } from "svelte-sonner";
 
-	import { addMediaToDrawer } from "$lib/api/messaging/chat-media";
 	import {
+		addMediaToDrawer,
+		chatMediaFailureMessage,
+	} from "#lib/api/messaging/chat-media.ts";
+	import {
+		deleteDrawerMedia,
 		type DrawerMedia,
 		getDrawerMedia,
-	} from "$lib/api/messaging/drawer";
-	import { asAppError } from "$lib/api/methods";
-	import { Button } from "$lib/components/ui/button";
-	import * as Empty from "$lib/components/ui/empty";
-	import { Skeleton } from "$lib/components/ui/skeleton";
-	import { pickMultipleMedia } from "$lib/platform/media-picker";
-	import { SelectionSet } from "$lib/util/selection.svelte";
+	} from "#lib/api/messaging/drawer.ts";
+	import MediaSheetGrid from "#lib/components/media-sheet/MediaSheetGrid.svelte";
+	import { t } from "#lib/i18n/index.ts";
+	import {
+		discardStagedMedia,
+		mediaFileKindOf,
+	} from "#lib/platform/media-file.ts";
+	import { pickMultipleMedia } from "#lib/platform/media-picker.ts";
+	import { proxyMediaUrl } from "#lib/util/media.ts";
+	import { SelectionSet } from "#lib/util/selection.svelte.ts";
+	import { getConversationState } from "../../../conversation-state.svelte";
 	import { getMessageComposerContext } from "../../message-composer-context.svelte";
-	import SelectionGridTab from "../SelectionGridTab.svelte";
 	import type { TabSelection } from "../tabs";
 	import { mediaMessageDraft } from "./media-messages";
-	import MediaTile from "./MediaTile.svelte";
+	import SentOverlay from "./SentOverlay.svelte";
 
 	let {
 		onClose,
@@ -32,17 +36,19 @@
 	} = $props();
 
 	const composer = getMessageComposerContext();
+	const conversationState = $derived(getConversationState()());
 	const selected = new SelectionSet<number>(10);
 
 	let media = $state<DrawerMedia[] | null>(null);
 	let error = $state<unknown>(null);
 	let uploadingCount = $state(0);
+	let picking = false;
 
 	async function load() {
 		media = null;
 		error = null;
 		try {
-			media = await getDrawerMedia(page.params.conversationId as string);
+			media = await getDrawerMedia(conversationState.conversationId);
 		} catch (err) {
 			console.error(err);
 			error = err;
@@ -51,14 +57,20 @@
 
 	void load();
 
-	async function addPhoto() {
+	async function addMedia() {
+		if (picking) return;
+		picking = true;
 		let picked;
 		try {
-			picked = await pickMultipleMedia("image");
+			picked = await pickMultipleMedia("media");
 		} catch (err) {
 			console.error(err);
-			toast.error("Couldn't open the photo picker");
+			toast.error(
+				t("chat.composer.attachments.media.errors.openPickerFailed"),
+			);
 			return;
+		} finally {
+			picking = false;
 		}
 		if (picked.length === 0) return;
 
@@ -72,15 +84,8 @@
 				];
 			} catch (err) {
 				console.error(err);
-				const rejected = asAppError(err);
-				if (
-					rejected?.kind === "Media" &&
-					typeof rejected.message === "string"
-				) {
-					toast.error(rejected.message);
-				} else {
-					toast.error("Couldn't add photo");
-				}
+				toast.error(chatMediaFailureMessage(err));
+				void discardStagedMedia([item]);
 			} finally {
 				uploadingCount--;
 			}
@@ -89,7 +94,16 @@
 
 	function toggleSelected(id: number) {
 		selected.toggle(id);
-		onSelectionChange({ count: selected.size, label: "Send" });
+		onSelectionChange({ count: selected.size, action: "send" });
+	}
+
+	function describe(item: DrawerMedia) {
+		const video = mediaFileKindOf(item.contentType) === "video";
+		return {
+			key: item.id,
+			src: proxyMediaUrl(item.url, { as: video ? "video" : "image" }),
+			video,
+		};
 	}
 
 	export function submitSelection() {
@@ -107,53 +121,25 @@
 	}
 </script>
 
-<SelectionGridTab
+<MediaSheetGrid
 	items={media}
-	key={(item) => item.id}
-	empty={media?.length === 0 && uploadingCount === 0}
 	{error}
 	onRetry={() => void load()}
-	skeletons={12}
+	{describe}
 	{selected}
+	onToggle={toggleSelected}
+	emptyTitle={t("chat.composer.attachments.media.empty.title")}
+	addLabel={t("common.media.uploadPhotosOrVideos")}
+	onAdd={addMedia}
+	pending={uploadingCount}
+	remove={(item) => deleteDrawerMedia(item.id)}
+	onRemoved={(item) => {
+		media = (media ?? []).filter(({ id }) => id !== item.id);
+	}}
 >
-	{#snippet emptyState()}
-		<Empty.Root>
-			<Empty.Header>
-				<Empty.Media variant="icon">
-					<ImageIcon weight="fill" />
-				</Empty.Media>
-				<Empty.Title>No media sent yet</Empty.Title>
-			</Empty.Header>
-			<Empty.Content>
-				<Button onclick={addPhoto}>
-					<PlusIcon weight="bold" />
-					Add photo
-				</Button>
-			</Empty.Content>
-		</Empty.Root>
+	{#snippet overlay(item)}
+		{#if item.used}
+			<SentOverlay />
+		{/if}
 	{/snippet}
-	{#snippet leading()}
-		<button
-			type="button"
-			class="flex aspect-(--photo-grid-aspect) cursor-pointer flex-col items-center justify-center gap-1 bg-card-foreground/5 text-muted-foreground transition-colors hover:bg-card-foreground/10 hover:text-foreground"
-			aria-label="Add photo"
-			onclick={addPhoto}
-		>
-			<PlusIcon weight="bold" class="size-6" />
-			<span class="text-xs font-medium">Add photo</span>
-		</button>
-		{#each Array(uploadingCount)}
-			<Skeleton class="aspect-(--photo-grid-aspect) rounded-none" />
-		{/each}
-	{/snippet}
-	{#snippet tile(item, index)}
-		{@const isSelected = selected.has(item.id)}
-		<MediaTile
-			{item}
-			{index}
-			selected={isSelected}
-			clickable={selected.canSelectMore || isSelected}
-			onclick={() => toggleSelected(item.id)}
-		/>
-	{/snippet}
-</SelectionGridTab>
+</MediaSheetGrid>

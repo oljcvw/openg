@@ -1,10 +1,10 @@
 import {
 	type ConversationFilterValues,
 	defaultConversationFilters,
-} from "$lib/model/messaging/conversation-filters";
-import { deepEqual } from "$lib/util/deep-equal";
-import type { InboxFilterRequest } from "$lib/api/messaging/conversations";
-import type { Conversation } from "$lib/model/messaging/conversations";
+} from "#lib/model/messaging/conversation-filters.ts";
+import { deepEqual } from "#lib/util/deep-equal.ts";
+import type { InboxFilterRequest } from "#lib/api/messaging/conversations.ts";
+import type { Conversation } from "#lib/model/messaging/conversations.ts";
 
 export function inboxFilterRequest(
 	values: ConversationFilterValues,
@@ -12,7 +12,6 @@ export function inboxFilterRequest(
 	if (deepEqual(values, defaultConversationFilters)) return null;
 	return {
 		unreadOnly: values.unread,
-		chemistryOnly: false,
 		favoritesOnly: values.favorites,
 		rightNowOnly: values.rightNow,
 		onlineNowOnly: values.online,
@@ -30,6 +29,13 @@ export class ConversationFilters {
 
 	get filtered(): boolean {
 		return this.request !== null;
+	}
+
+	get dropsOnlyReadChats(): boolean {
+		return deepEqual(
+			{ ...this.value, unread: defaultConversationFilters.unread },
+			defaultConversationFilters,
+		);
 	}
 
 	set(values: Partial<ConversationFilterValues>): boolean {

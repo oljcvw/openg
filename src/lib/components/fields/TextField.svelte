@@ -1,7 +1,8 @@
 <script lang="ts">
 	import type { HTMLInputTypeAttribute } from "svelte/elements";
 
-	import { Input } from "$lib/components/ui/input";
+	import { Input } from "#lib/components/ui/input/index.ts";
+	import { formatInteger } from "#lib/i18n/format.ts";
 	import Field from "./Field.svelte";
 
 	let {
@@ -19,6 +20,8 @@
 	} = $props();
 </script>
 
-<Field {label} hint="{value.length}/{maxLength}">
-	<Input bind:value {placeholder} {type} maxlength={maxLength} />
+<Field {label} hint="{formatInteger(value.length)}/{formatInteger(maxLength)}">
+	{#snippet control({ id })}
+		<Input {id} bind:value {placeholder} {type} maxlength={maxLength} />
+	{/snippet}
 </Field>

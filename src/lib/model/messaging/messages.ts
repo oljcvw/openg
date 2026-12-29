@@ -4,13 +4,13 @@ import {
 	mediaHashPrivateSchema,
 	mediaHashPublicSchema,
 	mediaUrlSchema,
-} from "$lib/model/media";
+} from "#lib/model/media.ts";
 import {
 	albumExpirationSchema,
 	albumPreviewSchema,
-} from "$lib/model/messaging/albums";
-import { serverDefault } from "$lib/model/tolerance";
-import { unixTimestampMsSchema, unmodeledSchema } from "$lib/model/types";
+} from "#lib/model/messaging/albums.ts";
+import { serverDefault } from "#lib/model/tolerance.ts";
+import { unixTimestampMsSchema, unmodeledSchema } from "#lib/model/types.ts";
 
 const messageBaseSchema = z.object({ type: z.string(), body: unmodeledSchema });
 
@@ -29,7 +29,7 @@ const messageOverlayBaseSchema = z.object({
 		),
 		fallback: [],
 	}),
-	dynamic: unmodeledSchema,
+	dynamic: serverDefault({ value: z.boolean(), fallback: false }),
 	chat1Type: unmodeledSchema,
 	replyPreview: unmodeledSchema,
 });
@@ -461,13 +461,49 @@ export const outboundMessageSchema = z.discriminatedUnion("type", [
 
 export type OutboundMessage = z.infer<typeof outboundMessageSchema>;
 
-export type MessageDraft = { outbound: OutboundMessage; optimistic: Message };
+export type MessageDraft = {
+	outbound: OutboundMessage | (() => Promise<OutboundMessage>);
+	optimistic: Message;
+	retryable?: () => boolean;
+	onDiscarded?: () => void;
+};
 
-type SharedShapeMessage = Extract<
+export type SharedShapeMessage = Extract<
 	Message,
 	{ type: "Text" | "Location" | "Gaymoji" | "Giphy" | "ProfilePhotoReply" }
 >;
 
 export function draftFromMessage(message: SharedShapeMessage): MessageDraft {
 	return { outbound: message, optimistic: message };
+}
+
+export type AlbumReplyTarget = Omit<
+	AlbumContentReplyMessage["body"],
+	"albumContentReply"
+>;
+
+export function draftFromAlbumContent({
+	target,
+	text,
+}: {
+	target: AlbumReplyTarget;
+	text: string;
+}): MessageDraft {
+	const optimistic = {
+		type: "AlbumContentReply" as const,
+		body: { ...target, albumContentReply: text },
+	};
+	return { outbound: outboundMessageSchema.parse(optimistic), optimistic };
+}
+
+export function draftFromAlbumReaction({
+	target,
+}: {
+	target: AlbumReplyTarget;
+}): MessageDraft {
+	const optimistic = {
+		type: "AlbumContentReaction" as const,
+		body: albumContentReactionMessageSchema.shape.body.parse(target),
+	};
+	return { outbound: outboundMessageSchema.parse(optimistic), optimistic };
 }

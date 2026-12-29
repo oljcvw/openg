@@ -1,6 +1,6 @@
 import { expect, vi } from "vitest";
 
-import type { Conversation } from "$lib/model/messaging/conversations";
+import type { Conversation } from "#lib/model/messaging/conversations.ts";
 import type { ConversationsState } from "./conversations-state.svelte";
 
 export const OUR_ID = 1;
@@ -68,8 +68,7 @@ export function partialConversation(entry: Conversation): Conversation {
 
 export function incomingMessage(
 	conversationId: string,
-	timestamp: number,
-	senderId: number,
+	{ timestamp, senderId }: { timestamp: number; senderId: number },
 ) {
 	return {
 		messageId: `m-${conversationId}-${timestamp}`,
@@ -81,6 +80,10 @@ export function incomingMessage(
 		type: "Text",
 		body: { text: "hi" },
 	};
+}
+
+export function fromPeer(conversationId: string, timestamp: number) {
+	return incomingMessage(conversationId, { timestamp, senderId: PEER_ID });
 }
 
 export function entryFor(state: ConversationsState, conversationId: string) {

@@ -1,6 +1,14 @@
 import { $ } from "bun";
 import { join } from "node:path";
 import { hashText } from "./hash";
+import {
+	type CargoMetadata,
+	classifyCrates,
+	exclusivePlatform,
+	misplacedAnchors,
+	type PlatformsByCrate,
+	targetTriples,
+} from "./platforms";
 import type { CreditEntry, CreditsChunk } from "./types";
 
 const manifestDir = join(import.meta.dir, "../../src-tauri");
@@ -20,7 +28,7 @@ const pinnedByClarifyStanza: Record<
 		ids: ["ISC", "MIT", "OpenSSL"],
 		texts: ["205956f17539e9b1", "99fa98e8c63e7f05"],
 	},
-	"curve25519-dalek": { ids: ["BSD-3-Clause"], texts: ["82771e440a2341f4"] },
+	"curve25519-dalek": { ids: ["BSD-3-Clause"], texts: ["75681f7a0b762fa3"] },
 	dpi: {
 		ids: ["Apache-2.0", "MIT"],
 		texts: ["6dc0e068dcf3a5bc", "e07664cb9e316442"],
@@ -39,8 +47,8 @@ const pinnedByClarifyStanza: Record<
 		texts: ["8e1c6bd583a7e67b", "943312cc53d8eb84"],
 	},
 	"zstd-sys": {
-		ids: ["BSD-3-Clause", "MIT"],
-		texts: ["2caa041c7859b01c", "84b7e1b767becaf1"],
+		ids: ["BSD-3-Clause", "BSD-2-Clause"],
+		texts: ["2caa041c7859b01c", "769153f04f135a5b", "f4a2109ed3f80782"],
 	},
 };
 
@@ -87,14 +95,17 @@ const runCargoAbout = async (): Promise<AboutOutput> => {
 	return result.json() as AboutOutput;
 };
 
-const assertPinnedNoticesPresent = (
-	ids: Map<string, Set<string>>,
-	texts: Map<string, Set<string>>,
-) => {
+const assertPinnedNoticesPresent = ({
+	ids,
+	hashes,
+}: {
+	ids: Map<string, Set<string>>;
+	hashes: Map<string, Set<string>>;
+}) => {
 	for (const [name, pinned] of Object.entries(pinnedByClarifyStanza)) {
 		const lost = [
 			...pinned.ids.filter((id) => !ids.get(name)?.has(id)),
-			...pinned.texts.filter((hash) => !texts.get(name)?.has(hash)),
+			...pinned.texts.filter((hash) => !hashes.get(name)?.has(hash)),
 		];
 		if (lost.length > 0) {
 			throw new Error(
@@ -102,6 +113,33 @@ const assertPinnedNoticesPresent = (
 			);
 		}
 	}
+};
+
+const cargoMetadata = async (platformFilter: string[]) => {
+	const result =
+		await $`cargo metadata --format-version 1 --locked --features ${releaseFeatures} ${platformFilter}`
+			.cwd(manifestDir)
+			.nothrow()
+			.quiet();
+	if (result.exitCode !== 0) {
+		throw new Error(
+			`cargo metadata ${platformFilter.join(" ")} exited ${result.exitCode}\n${result.stderr.toString()}`,
+		);
+	}
+	return result.json() as CargoMetadata;
+};
+
+const collectCratePlatforms = async (): Promise<PlatformsByCrate> => {
+	const audited = targetTriples(
+		await Bun.file(join(manifestDir, "about.toml")).text(),
+	);
+	return classifyCrates({
+		graphs: await Array.fromAsync(audited, async (triple) => ({
+			triple,
+			metadata: await cargoMetadata(["--filter-platform", triple]),
+		})),
+		unfiltered: await cargoMetadata([]),
+	});
 };
 
 const addTo = (map: Map<string, Set<string>>, key: string, value: string) =>
@@ -121,7 +159,9 @@ export const collectRustCredits = async (): Promise<CreditsChunk> => {
 			addTo(idsByCrate, name, license.id);
 		}
 	}
-	assertPinnedNoticesPresent(idsByCrate, hashesByCrate);
+	assertPinnedNoticesPresent({ ids: idsByCrate, hashes: hashesByCrate });
+
+	const platformsByCrate = await collectCratePlatforms();
 
 	const entries = [...Map.groupBy(about.crates, (krate) => krate.name)].map(
 		([name, unsorted]): CreditEntry => {
@@ -136,6 +176,11 @@ export const collectRustCredits = async (): Promise<CreditsChunk> => {
 				name,
 				version: versions.map((it) => it.version).join(", "),
 				ecosystem: "rust",
+				platform: exclusivePlatform({
+					name,
+					versions: versions.map((it) => it.version),
+					platformsByCrate,
+				}),
 				spdx:
 					expressions.length === 1
 						? expressions[0]!
@@ -148,6 +193,12 @@ export const collectRustCredits = async (): Promise<CreditsChunk> => {
 			};
 		},
 	);
+	const misplaced = misplacedAnchors(entries);
+	if (misplaced.length > 0) {
+		throw new Error(
+			`cargo metadata --filter-platform no longer tells the platforms apart: ${misplaced.join("; ")}`,
+		);
+	}
 
 	return { entries, texts };
 };

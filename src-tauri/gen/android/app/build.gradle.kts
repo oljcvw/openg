@@ -27,8 +27,21 @@ fun expandHome(path: String): String =
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val hasKeystore = keystorePropertiesFile.exists()
 
+val baseVersionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
+val abiVersionCodeOffsets = prop("opengrind.android.abiVersionCodeOffsets")
+	.split(",")
+	.associate { entry -> entry.substringBefore(":") to entry.substringAfter(":").toInt() }
+
+val store = providers.environmentVariable("OPEN_GRIND_STORE").getOrElse("")
+val storeManifestOverlay = when (store) {
+	"" -> null
+	"play" -> "src/play/AndroidManifest.xml"
+	else -> error("OPEN_GRIND_STORE must be unset or `play`, got `$store`.")
+}
+
 android {
 	sourceSets["main"].java.srcDir("../../../android-logic/src/main/kotlin")
+	storeManifestOverlay?.let { sourceSets["release"].manifest.srcFile(it) }
 
     compileSdk = prop("opengrind.android.compileSdk").toInt()
     buildToolsVersion = prop("opengrind.android.buildTools")
@@ -39,11 +52,14 @@ android {
         applicationId = "org.opengrind"
         minSdk = prop("opengrind.android.minSdk").toInt()
         targetSdk = prop("opengrind.android.targetSdk").toInt()
-        versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
+        versionCode = baseVersionCode
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
         // Mirror of MIN_CHROMIUM_MAJOR in src-tauri/src/lib.rs.
         buildConfigField("int", "MIN_SUPPORTED_WEBVIEW_MAJOR", "111")
     }
+	androidResources {
+		localeFilters += prop("opengrind.android.localeFilters").split(",")
+	}
 	signingConfigs {
 		if (hasKeystore) {
 			create("release") {
@@ -63,6 +79,7 @@ android {
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
+            isPseudoLocalesEnabled = true
             packaging {
 				jniLibs.keepDebugSymbols.add("*/arm64-v8a/*.so")
                 jniLibs.keepDebugSymbols.add("*/armeabi-v7a/*.so")
@@ -97,6 +114,32 @@ android {
     }
 }
 
+val versionCodeOffsetByFlavor = mutableMapOf("universal" to 0)
+
+androidComponents {
+	finalizeDsl { android ->
+		android.productFlavors
+			.filter { it.name != "universal" }
+			.forEach { flavor ->
+				versionCodeOffsetByFlavor[flavor.name] =
+					abiVersionCodeOffsets.getValue(flavor.ndk.abiFilters.single())
+			}
+	}
+	onVariants { variant ->
+		val offset = versionCodeOffsetByFlavor.getValue(variant.flavorName!!)
+		variant.outputs.forEach { it.versionCode.set(baseVersionCode + offset) }
+	}
+}
+
+if (providers.environmentVariable("OPEN_GRIND_ANDROID_SPLITS").isPresent) {
+	val assembleSplits = android.productFlavors.names
+		.filter { it != "universal" }
+		.map { flavor -> "assemble${flavor.replaceFirstChar { it.uppercase() }}Release" }
+	tasks.matching { it.name == "assembleUniversalRelease" }.configureEach {
+		dependsOn(assembleSplits)
+	}
+}
+
 // Reproducibility: disable assets/dexopt/baseline.prof[m] and kotlin-tooling-metadata.json
 tasks.whenTaskAdded {
     if (name.contains("ArtProfile") || name == "buildKotlinToolingMetadata") {
@@ -122,6 +165,7 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.10.1")
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.lifecycle:lifecycle-process:2.10.0")
+    implementation("org.unifiedpush.android:connector:3.3.5")
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.4")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")

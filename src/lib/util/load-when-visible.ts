@@ -1,4 +1,4 @@
-import { nearestScrollableAncestor } from "$lib/util/scroll";
+import { nearestScrollableAncestor } from "#lib/util/scroll.ts";
 
 export const TRANSPARENT_PIXEL =
 	"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
@@ -54,6 +54,18 @@ function reachesViewport(entry: IntersectionObserverEntry): boolean {
 	return (
 		rect.bottom > expanded.top + PREFETCH_MARGIN_PX &&
 		rect.top < expanded.bottom - PREFETCH_MARGIN_PX
+	);
+}
+
+export function isOnScreen(node: Element): boolean {
+	const rect = node.getBoundingClientRect();
+	if (rect.width === 0 || rect.height === 0) return false;
+	const view = nearestScrollableAncestor(node)?.getBoundingClientRect();
+	return (
+		rect.bottom > Math.max(view?.top ?? 0, 0) &&
+		rect.top < Math.min(view?.bottom ?? innerHeight, innerHeight) &&
+		rect.right > Math.max(view?.left ?? 0, 0) &&
+		rect.left < Math.min(view?.right ?? innerWidth, innerWidth)
 	);
 }
 

@@ -1,10 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-import {
-	ensureGridLocation,
-	GRID_READY_SELECTOR,
-	installTauriShim,
-} from "./app";
+import { GRID_READY_SELECTOR, installTauriShim, openGrid } from "./app";
 import { installPersistentAppData } from "./app-data";
 import { installGeolocationShim } from "./geolocation";
 
@@ -21,8 +17,11 @@ export const profileTile = (page: Page) => page.locator('a[href^="/profile/"]');
 export const toast = (page: Page) => page.locator("[data-sonner-toast]");
 export const PAST_INTERACTIVE_REUSE_MS = 11_000;
 
-export async function installGpsHarness(page: Page): Promise<void> {
-	await installTauriShim(page, { platform: "android" });
+export async function installGpsHarness(
+	page: Page,
+	{ demoImages = true }: { demoImages?: boolean } = {},
+): Promise<void> {
+	await installTauriShim(page, { platform: "android", demoImages });
 	await installPersistentAppData(page);
 	await installGeolocationShim(page);
 }
@@ -42,9 +41,7 @@ export async function enableTracking(page: Page): Promise<void> {
 
 export async function launchGrid(page: Page): Promise<void> {
 	await installGpsHarness(page);
-	await page.goto("/");
-	await page.locator("nav a").first().waitFor({ timeout: 120_000 });
-	await ensureGridLocation(page);
+	await openGrid(page);
 }
 
 export async function relaunch(page: Page): Promise<void> {

@@ -2,16 +2,17 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { fetchRestMock } = vi.hoisted(() => ({ fetchRestMock: vi.fn() }));
 
-vi.mock("$lib/api/transport", async (importOriginal) => ({
-	...(await importOriginal<typeof import("$lib/api/transport")>()),
+vi.mock("#lib/api/transport.ts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("#lib/api/transport.ts")>()),
 	fetchRest: fetchRestMock,
 }));
 
-import { clearAccountCaches } from "$lib/api/account-caches";
-import { getGenders } from "$lib/api/users/genders";
-import { getPronouns } from "$lib/api/users/pronouns";
-import { getTags } from "$lib/api/users/tags";
-import { gendersSchema } from "$lib/model/users/genders";
+import { clearAccountCaches } from "#lib/api/account-caches.ts";
+import { getGenders } from "#lib/api/users/genders.ts";
+import { getPronouns } from "#lib/api/users/pronouns.ts";
+import { getTags } from "#lib/api/users/tags.ts";
+import { setLocale } from "#lib/i18n/index.ts";
+import { gendersSchema } from "#lib/model/users/genders.ts";
 
 const reference = [
 	{ path: "/public/v2/genders", get: getGenders },
@@ -26,6 +27,15 @@ beforeEach(() => {
 });
 
 describe.each(reference)("$path", ({ path, get }) => {
+	it("is fetched again in another language", async () => {
+		await get();
+		await setLocale({ locale: "fr" });
+		await get();
+		await setLocale({ locale: "en-US" });
+		await get();
+		expect(fetchRestMock).toHaveBeenCalledTimes(2);
+	});
+
 	it("is fetched once and then served from the cache", async () => {
 		await get();
 		await get();

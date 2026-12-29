@@ -1,36 +1,48 @@
 import { toast } from "svelte-sonner";
 
-import { ApiError } from "$lib/api/api-error";
-import { promptCopyError } from "$lib/api/error-copy";
+import { ApiError, ProfileOutOfReachError } from "#lib/api/api-error.ts";
+import { promptCopyError } from "#lib/api/error-copy.ts";
+import { DISTANT_PROFILES_GUIDE } from "#lib/grid/distant-profiles-guide.ts";
+import { t } from "#lib/i18n/index.ts";
+import { openExternalLink } from "#lib/platform/link-opener.ts";
 
 function isSessionGone({ kind }: ApiError): boolean {
-	return kind === "SessionCleared" || kind === "NotLoggedIn";
+	return kind === "SessionCleared" || kind === "NotSignedIn";
 }
 
 export function showErrorToast({
-	label = "An error occurred",
+	label = t("feedback.appError.unknown"),
 	error,
 	onRetry,
+	id,
 }: {
 	label?: string;
 	error: unknown;
 	onRetry?: () => void;
+	id?: string;
 }) {
 	if (error instanceof ApiError && isSessionGone(error)) return;
-	if (onRetry) {
-		toast.error(label, {
-			action: { label: "Retry", onClick: onRetry },
-			cancel: {
-				label: "Copy details",
-				onClick: () => void promptCopyError(error).catch(() => {}),
+	if (error instanceof ProfileOutOfReachError) {
+		toast.error(t("feedback.apiError.outOfReach"), {
+			id,
+			action: {
+				label: t("common.actions.learnMore"),
+				onClick: () => openExternalLink(DISTANT_PROFILES_GUIDE),
 			},
 		});
 		return;
 	}
-	toast.error(label, {
-		action: {
-			label: "Copy details",
-			onClick: () => void promptCopyError(error).catch(() => {}),
-		},
-	});
+	const copyDetails = {
+		label: t("common.actions.copyError"),
+		onClick: () => void promptCopyError(error).catch(() => {}),
+	};
+	if (onRetry) {
+		toast.error(label, {
+			id,
+			action: { label: t("common.actions.retry"), onClick: onRetry },
+			cancel: copyDetails,
+		});
+		return;
+	}
+	toast.error(label, { id, action: copyDetails });
 }

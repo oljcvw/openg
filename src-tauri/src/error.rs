@@ -2,6 +2,9 @@ use std::fmt;
 
 use serde::Serialize;
 
+use crate::api::push::PushError;
+use crate::api::recaptcha::RecaptchaError;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BanInfo {
@@ -33,14 +36,88 @@ impl From<grindr::BanInfo> for BanInfo {
 	}
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+	tag = "reason",
+	rename_all = "camelCase",
+	rename_all_fields = "camelCase"
+)]
+pub enum MediaError {
+	NotMedia,
+	LinkNotMedia,
+	LinkTooLarge,
+	VideoUnreadable,
+	PhotoTooLarge { max_bytes: u64 },
+	NotAPhoto,
+	PhotoSizeUnreadable,
+	PhotoUnloadable,
+	PhotoDamaged,
+	HeicUnsupported,
+	PhotoUndecodable { detail: String },
+	OutsideReadableFolders,
+	PickerFailed { detail: String },
+	VoiceMessageGone,
+	Io { detail: String },
+}
+
+impl fmt::Display for MediaError {
+	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+		match self {
+			Self::NotMedia => write!(f, "That file is not a photo or a video"),
+			Self::LinkNotMedia => write!(f, "That link isn't a photo or video"),
+			Self::LinkTooLarge => write!(f, "That file is too large to add"),
+			Self::VideoUnreadable => {
+				write!(f, "That video's format can't be read")
+			}
+			Self::PhotoTooLarge { max_bytes } => write!(
+				f,
+				"Photos over {} MB can't be uploaded",
+				max_bytes / 1024 / 1024
+			),
+			Self::NotAPhoto => write!(f, "Only photos can be sent here"),
+			Self::PhotoSizeUnreadable => {
+				write!(f, "That photo's size can't be read")
+			}
+			Self::PhotoUnloadable => {
+				write!(f, "That photo couldn't be loaded")
+			}
+			Self::PhotoDamaged => write!(f, "Unreadable or damaged photo"),
+			Self::HeicUnsupported => {
+				write!(f, "HEIC photos aren't supported on this platform yet")
+			}
+			Self::PhotoUndecodable { detail } => {
+				write!(f, "Undecodable photo: {detail}")
+			}
+			Self::OutsideReadableFolders => {
+				write!(f, "That file is outside the folders this app may read")
+			}
+			Self::PickerFailed { detail } => {
+				write!(f, "Could not open the photo picker: {detail}")
+			}
+			Self::VoiceMessageGone => {
+				write!(f, "That voice message is no longer available")
+			}
+			Self::Io { detail } => write!(f, "{detail}"),
+		}
+	}
+}
+
+impl std::error::Error for MediaError {}
+
+impl From<MediaError> for AppError {
+	fn from(error: MediaError) -> Self {
+		AppError::Media(error)
+	}
+}
+
 #[derive(Debug, Serialize)]
 #[serde(tag = "kind", content = "message")]
 pub enum AppError {
 	Http(String),
 	Connect(String),
 	Auth(String),
-	Media(String),
-	NotLoggedIn,
+	Media(MediaError),
+	NotSignedIn,
 	SessionStale,
 	Api { code: i32, message: String },
 	Unauthorized { code: i32, message: String },
@@ -50,6 +127,33 @@ pub enum AppError {
 	NetworkBlocked,
 	NotInitialized,
 	SessionCleared,
+	ContentTooLarge,
+	Recaptcha(RecaptchaError),
+	Push(PushError),
+}
+
+impl AppError {
+	pub fn kind(&self) -> &'static str {
+		match self {
+			AppError::Http(_) => "Http",
+			AppError::Connect(_) => "Connect",
+			AppError::Auth(_) => "Auth",
+			AppError::Media(_) => "Media",
+			AppError::NotSignedIn => "NotSignedIn",
+			AppError::SessionStale => "SessionStale",
+			AppError::Api { .. } => "Api",
+			AppError::Unauthorized { .. } => "Unauthorized",
+			AppError::Banned(_) => "Banned",
+			AppError::RateLimited => "RateLimited",
+			AppError::RequestBlocked => "RequestBlocked",
+			AppError::NetworkBlocked => "NetworkBlocked",
+			AppError::NotInitialized => "NotInitialized",
+			AppError::SessionCleared => "SessionCleared",
+			AppError::ContentTooLarge => "ContentTooLarge",
+			AppError::Recaptcha(_) => "Recaptcha",
+			AppError::Push(_) => "Push",
+		}
+	}
 }
 
 impl fmt::Display for AppError {
@@ -58,8 +162,8 @@ impl fmt::Display for AppError {
 			AppError::Http(msg) => write!(f, "HTTP error: {msg}"),
 			AppError::Connect(msg) => write!(f, "Could not connect: {msg}"),
 			AppError::Auth(msg) => write!(f, "Auth error: {msg}"),
-			AppError::Media(msg) => write!(f, "Media error: {msg}"),
-			AppError::NotLoggedIn => write!(f, "Not logged in"),
+			AppError::Media(error) => write!(f, "Media error: {error}"),
+			AppError::NotSignedIn => write!(f, "Not signed in"),
 			AppError::SessionStale => {
 				write!(f, "Could not refresh the session")
 			}
@@ -85,6 +189,11 @@ impl fmt::Display for AppError {
 			AppError::NotInitialized => {
 				write!(f, "GrindrClient not initialized")
 			}
+			AppError::ContentTooLarge => {
+				write!(f, "Larger than the upload limit")
+			}
+			AppError::Recaptcha(error) => write!(f, "reCAPTCHA error: {error}"),
+			AppError::Push(error) => write!(f, "push error: {error}"),
 		}
 	}
 }
@@ -110,6 +219,9 @@ impl From<grindr::GrindrError> for AppError {
 			}
 			grindr::GrindrError::Blocked(_) => AppError::NetworkBlocked,
 			grindr::GrindrError::SessionCleared => AppError::SessionCleared,
+			e @ grindr::GrindrError::Timeout(_) => {
+				AppError::Http(e.to_string())
+			}
 			_ => AppError::Http(e.to_string()),
 		}
 	}
@@ -138,7 +250,7 @@ impl AppError {
 	) -> Self {
 		match (AppError::from(error), session_state(client)) {
 			(AppError::Auth(_), SessionState::SignedOut) => {
-				AppError::NotLoggedIn
+				AppError::NotSignedIn
 			}
 			(AppError::Auth(_), SessionState::AwaitingFirstToken) => {
 				AppError::SessionStale
@@ -150,7 +262,108 @@ impl AppError {
 
 #[cfg(test)]
 mod tests {
+	use serde_json::json;
+
 	use super::*;
+
+	#[test]
+	fn every_kind_matches_its_serde_tag() {
+		let ban = BanInfo {
+			kind: "profile".to_owned(),
+			code: 27,
+			message: String::new(),
+			reason: None,
+			sub_reason: None,
+			automated: None,
+		};
+		let errors = [
+			AppError::Http(String::new()),
+			AppError::Connect(String::new()),
+			AppError::Auth(String::new()),
+			AppError::Media(MediaError::NotMedia),
+			AppError::NotSignedIn,
+			AppError::SessionStale,
+			AppError::Api {
+				code: 0,
+				message: String::new(),
+			},
+			AppError::Unauthorized {
+				code: 0,
+				message: String::new(),
+			},
+			AppError::Banned(ban),
+			AppError::RateLimited,
+			AppError::RequestBlocked,
+			AppError::NetworkBlocked,
+			AppError::NotInitialized,
+			AppError::SessionCleared,
+			AppError::ContentTooLarge,
+			AppError::Recaptcha(RecaptchaError::Failed),
+		];
+		for error in errors {
+			assert_eq!(
+				serde_json::to_value(&error).unwrap()["kind"],
+				error.kind()
+			);
+		}
+	}
+
+	#[test]
+	fn a_media_refusal_reaches_the_frontend_as_its_reason() {
+		let refusals = [
+			(MediaError::NotMedia, json!({ "reason": "notMedia" })),
+			(
+				MediaError::LinkNotMedia,
+				json!({ "reason": "linkNotMedia" }),
+			),
+			(
+				MediaError::LinkTooLarge,
+				json!({ "reason": "linkTooLarge" }),
+			),
+			(MediaError::NotAPhoto, json!({ "reason": "notAPhoto" })),
+			(
+				MediaError::VoiceMessageGone,
+				json!({ "reason": "voiceMessageGone" }),
+			),
+			(
+				MediaError::PhotoTooLarge {
+					max_bytes: 64 * 1024 * 1024,
+				},
+				json!({ "reason": "photoTooLarge", "maxBytes": 67_108_864 }),
+			),
+			(
+				MediaError::Io {
+					detail: "No such file or directory (os error 2)".to_owned(),
+				},
+				json!({
+					"reason": "io",
+					"detail": "No such file or directory (os error 2)",
+				}),
+			),
+		];
+		for (refusal, expected) in refusals {
+			let json = serde_json::to_value(AppError::from(refusal)).unwrap();
+			assert_eq!(json, json!({ "kind": "Media", "message": expected }));
+		}
+	}
+
+	#[test]
+	fn a_media_refusal_keeps_its_english_wording_for_diagnostics() {
+		assert_eq!(
+			AppError::from(MediaError::PhotoTooLarge {
+				max_bytes: 64 * 1024 * 1024,
+			})
+			.to_string(),
+			"Media error: Photos over 64 MB can't be uploaded"
+		);
+		assert_eq!(
+			MediaError::PhotoUndecodable {
+				detail: "BitmapFactory returned null".to_owned(),
+			}
+			.to_string(),
+			"Undecodable photo: BitmapFactory returned null"
+		);
+	}
 
 	#[test]
 	fn simulated_ban_response_maps_to_banned_app_error() {
@@ -169,6 +382,16 @@ mod tests {
 	}
 
 	#[test]
+	fn a_timeout_reaches_the_page_as_a_retryable_http_error() {
+		let app = AppError::from(grindr::GrindrError::Timeout(
+			grindr::TimeoutPhase::Headers,
+		));
+		let json = serde_json::to_value(&app).unwrap();
+		assert_eq!(json["kind"], "Http");
+		assert_eq!(json["message"], "timed out: no response in time");
+	}
+
+	#[test]
 	fn connection_failures_keep_their_own_kind() {
 		let app =
 			AppError::from(grindr::GrindrError::Connect("refused".into()));
@@ -178,16 +401,16 @@ mod tests {
 	}
 
 	#[tokio::test]
-	async fn auth_failure_without_a_session_maps_to_not_logged_in() {
+	async fn auth_failure_without_a_session_maps_to_not_signed_in() {
 		let client =
 			grindr::GrindrClient::new(grindr::DeviceInfo::generate(), None)
 				.unwrap();
-		let error = client.refresh_token().await.unwrap_err();
+		let error = client.refresh_session().await.unwrap_err();
 
 		let app = AppError::from_client_error(error, &client);
 
-		assert!(matches!(app, AppError::NotLoggedIn));
-		assert_eq!(serde_json::to_value(&app).unwrap()["kind"], "NotLoggedIn");
+		assert!(matches!(app, AppError::NotSignedIn));
+		assert_eq!(serde_json::to_value(&app).unwrap()["kind"], "NotSignedIn");
 	}
 
 	fn signed_in_client(
@@ -230,7 +453,7 @@ mod tests {
 		let client = signed_in_client(None);
 
 		let app = AppError::from_client_error(
-			grindr::GrindrError::Auth("not logged in".to_owned()),
+			grindr::GrindrError::Auth("not signed in".to_owned()),
 			&client,
 		);
 

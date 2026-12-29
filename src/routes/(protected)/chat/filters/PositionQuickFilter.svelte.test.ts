@@ -6,11 +6,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	FilterPosition,
 	type FilterPositionId,
-} from "$lib/model/browse/grid/filters";
+} from "#lib/model/browse/grid/filters.ts";
 import PositionQuickFilter from "./PositionQuickFilter.svelte";
 
 function filterSwitch(): HTMLElement {
-	return screen.getByRole("switch", { name: "Filter by position" });
+	return screen.getByRole("switch", { name: "Filter by Position" });
 }
 
 function button(name: string): HTMLElement {
@@ -66,7 +66,7 @@ describe("PositionQuickFilter", () => {
 		const { onapply } = await renderOpened({ positions: [] });
 
 		await fireEvent.click(button("Side"));
-		await fireEvent.click(button("Not specified"));
+		await fireEvent.click(button("Not Specified"));
 		await fireEvent.click(button("Top"));
 
 		expect(filterSwitch().getAttribute("aria-checked")).toBe("true");
@@ -103,6 +103,21 @@ describe("PositionQuickFilter", () => {
 
 		expect(pressed("Bottom")).toBe("false");
 		expect(onapply).not.toHaveBeenCalled();
+	});
+
+	it("keeps reset available with nothing selected, where it changes nothing", async () => {
+		const { onapply } = await renderOpened({ positions: [] });
+
+		expect(button("Reset")).toHaveProperty("disabled", false);
+
+		await fireEvent.click(button("Reset"));
+
+		expect(screen.queryAllByRole("button", { pressed: true })).toEqual([]);
+		expect(filterSwitch().getAttribute("aria-checked")).toBe("false");
+
+		await fireEvent.click(button("Apply"));
+
+		expect(onapply).toHaveBeenCalledExactlyOnceWith([]);
 	});
 
 	it("keeps an in-progress edit when the stored positions change underneath", async () => {

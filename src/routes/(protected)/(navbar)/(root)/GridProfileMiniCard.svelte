@@ -1,5 +1,10 @@
 <script lang="ts">
-	import ProfileMiniCard from "$lib/components/profile/ProfileMiniCard.svelte";
+	import { goto } from "$app/navigation";
+	import type { HTMLAnchorAttributes } from "svelte/elements";
+
+	import ProfileMiniCard from "#lib/components/profile/ProfileMiniCard.svelte";
+	import { isPlainClick } from "#lib/util/plain-click.ts";
+	import type { RightNowStatus } from "#lib/model/right-now/index.ts";
 
 	let {
 		id,
@@ -12,6 +17,8 @@
 		isFavorite = false,
 		isVisiting = false,
 		hadRecentChat = false,
+		rightNow = "NOT_ACTIVE",
+		...rest
 	}: {
 		id: number;
 		displayName?: string | null;
@@ -23,18 +30,27 @@
 		isFavorite?: boolean;
 		isVisiting?: boolean;
 		hadRecentChat?: boolean;
-	} = $props();
+		rightNow?: RightNowStatus;
+	} & Omit<HTMLAnchorAttributes, "id" | "href" | "onclick"> = $props();
+
+	function openInPager(event: MouseEvent) {
+		if (!isPlainClick(event)) return;
+		event.preventDefault();
+		void goto(`/profile/${id}`, { state: { profileOrigin: "browse" } });
+	}
 </script>
 
-<ProfileMiniCard
-	mediaHash={medias?.[0]?.mediaHash ?? null}
-	{displayName}
-	{age}
-	{distance}
-	{unread}
-	{onlineUntil}
-	{isFavorite}
-	{isVisiting}
-	{hadRecentChat}
-	href="/profile/{id}"
-/>
+<a href="/profile/{id}" onclick={openInPager} class="overflow-hidden" {...rest}>
+	<ProfileMiniCard
+		mediaHash={medias?.[0]?.mediaHash ?? null}
+		{displayName}
+		{age}
+		{distance}
+		{unread}
+		{onlineUntil}
+		{isFavorite}
+		{isVisiting}
+		{hadRecentChat}
+		{rightNow}
+	/>
+</a>

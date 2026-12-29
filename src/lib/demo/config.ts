@@ -1,8 +1,3 @@
-import { env } from "$env/dynamic/public";
-
-export const demoEnabled =
-	!("VITEST" in import.meta) && "PUBLIC_ENABLE_DEMO" in env;
-
 export const demoMeProfileId = 123456000;
 
 export const NOW = Date.now();

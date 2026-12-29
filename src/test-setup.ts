@@ -1,6 +1,10 @@
 import { vi } from "vitest";
 
-vi.mock("$env/dynamic/public", () => ({ env: import.meta.env }));
+vi.mock("$app/env/public", () => ({
+	PUBLIC_BACKDROP_BLUR: undefined,
+	PUBLIC_ENABLE_BLUR_EFFECTS: false,
+	PUBLIC_TEST_INSETS: false,
+}));
 
 // jsdom has no matchMedia, and svelte/motion reads it for reduced motion.
 if (typeof window !== "undefined" && !window.matchMedia) {
@@ -32,6 +36,11 @@ if (typeof Element !== "undefined" && !Element.prototype.scrollTo) {
 		if (options?.left !== undefined) this.scrollLeft = options.left;
 		if (options?.top !== undefined) this.scrollTop = options.top;
 	};
+}
+
+// jsdom has no layout, so it has no elementFromPoint: nothing is at any point.
+if (typeof Document !== "undefined" && !Document.prototype.elementFromPoint) {
+	Document.prototype.elementFromPoint = () => null;
 }
 
 // jsdom has no Web Animations either, and svelte/transition drives every
@@ -90,3 +99,30 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 		disconnect() {}
 	};
 }
+
+// jsdom has no modal dialogs; opening one only needs the `open` state, and
+// closing one fires `close` as a task, as browsers do.
+if (
+	typeof HTMLDialogElement !== "undefined" &&
+	!HTMLDialogElement.prototype.showModal
+) {
+	HTMLDialogElement.prototype.showModal = function () {
+		this.open = true;
+	};
+	HTMLDialogElement.prototype.close = function () {
+		if (!this.open) return;
+		this.open = false;
+		setTimeout(() => this.dispatchEvent(new Event("close")));
+	};
+}
+
+if (typeof HTMLMediaElement !== "undefined") {
+	HTMLMediaElement.prototype.load = () => {};
+}
+
+Object.assign(globalThis, {
+	__TAURI_INTERNALS__: {
+		convertFileSrc: (filePath: string, protocol = "asset") =>
+			`${protocol}://localhost/${encodeURIComponent(filePath)}`,
+	},
+});

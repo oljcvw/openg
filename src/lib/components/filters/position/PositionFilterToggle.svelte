@@ -1,24 +1,29 @@
 <script lang="ts">
-	import {
-		ArrowDownIcon,
-		ArrowDownRightIcon,
-		ArrowsDownUpIcon,
-		ArrowsLeftRightIcon,
-		ArrowUpIcon,
-		ArrowUpRightIcon,
-		XIcon,
-	} from "phosphor-svelte";
+	import XIcon from "phosphor-svelte/lib/XIcon";
 	import type z from "zod";
 
-	import * as ToggleGroup from "$lib/components/ui/toggle-group";
+	import {
+		sexualPositionIcons,
+		sexualPositionOrder,
+	} from "#lib/components/profile/sexual-position-icons.ts";
+	import * as ToggleGroup from "#lib/components/ui/toggle-group/index.ts";
+	import { t } from "#lib/i18n/index.ts";
 	import {
 		FilterPosition,
 		filterPositionSchema,
-	} from "$lib/model/browse/grid/filters";
+	} from "#lib/model/browse/grid/filters.ts";
+	import { sexualPositions } from "#lib/model/users/profiles.ts";
+	import { RovingFocusState } from "#lib/util/roving-focus-state.svelte.ts";
 
 	let {
 		value = $bindable(),
 	}: { value: z.infer<typeof filterPositionSchema> } = $props();
+
+	const chips = new RovingFocusState({
+		keys: () => [...sexualPositionOrder, FilterPosition.NotSpecified],
+		orientation: "horizontal",
+		wrap: "loop",
+	});
 </script>
 
 <ToggleGroup.Root
@@ -26,37 +31,29 @@
 	variant="outline"
 	spacing={2}
 	class="w-full flex-wrap gap-1"
+	rovingFocus={false}
+	aria-label={t("common.filters.position.label")}
+	{@attach chips.container}
 	bind:value={
 		() => value.map(String),
 		(v: string[]) => (value = filterPositionSchema.parse(v.map(Number)))
 	}
 >
-	<ToggleGroup.Item value={FilterPosition.Top.toString()}>
-		<ArrowUpIcon />
-		Top
-	</ToggleGroup.Item>
-	<ToggleGroup.Item value={FilterPosition.VersTop.toString()}>
-		<ArrowUpRightIcon />
-		Vers Top
-	</ToggleGroup.Item>
-	<ToggleGroup.Item value={FilterPosition.Versatile.toString()}>
-		<ArrowsDownUpIcon />
-		Versatile
-	</ToggleGroup.Item>
-	<ToggleGroup.Item value={FilterPosition.VersBottom.toString()}>
-		<ArrowDownRightIcon />
-		Vers Bottom
-	</ToggleGroup.Item>
-	<ToggleGroup.Item value={FilterPosition.Bottom.toString()}>
-		<ArrowDownIcon />
-		Bottom
-	</ToggleGroup.Item>
-	<ToggleGroup.Item value={FilterPosition.Side.toString()}>
-		<ArrowsLeftRightIcon />
-		Side
-	</ToggleGroup.Item>
-	<ToggleGroup.Item value={FilterPosition.NotSpecified.toString()}>
+	{#each sexualPositionOrder as position (position)}
+		{@const Icon = sexualPositionIcons[position]}
+		<ToggleGroup.Item
+			value={position.toString()}
+			{@attach chips.item(position)}
+		>
+			<Icon />
+			{sexualPositions[position]}
+		</ToggleGroup.Item>
+	{/each}
+	<ToggleGroup.Item
+		value={FilterPosition.NotSpecified.toString()}
+		{@attach chips.item(FilterPosition.NotSpecified)}
+	>
 		<XIcon />
-		Not specified
+		{t("common.filters.notSpecified")}
 	</ToggleGroup.Item>
 </ToggleGroup.Root>

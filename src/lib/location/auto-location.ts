@@ -1,16 +1,13 @@
-import { showErrorToast } from "$lib/api/error-toast";
 import {
-	getPreferencesSnapshot,
+	preferencesSnapshot,
 	setPreferences,
-} from "$lib/app-data/preferences.svelte";
-import { decodeGeohash, encodeGeohash } from "$lib/model/geohash";
-import { isMobilePlatform } from "$lib/platform/os";
-import { now } from "$lib/util/clock";
+} from "#lib/app-data/preferences.svelte.ts";
+import { t } from "#lib/i18n/index.ts";
+import { decodeGeohash, encodeGeohash } from "#lib/model/geohash.ts";
+import { isMobilePlatform } from "#lib/platform/os.ts";
+import { now } from "#lib/util/clock.ts";
 import { distanceMeters } from "./distance";
-import {
-	reportLocationFailure,
-	showLocationPermissionToast,
-} from "./location-feedback";
+import { reportLocationFailure } from "./location-feedback";
 import {
 	type LocationOutcome,
 	locationRequest,
@@ -41,10 +38,15 @@ class AutoLocation {
 		const maxAgeMs = background
 			? BACKGROUND_FIX_MAX_AGE_MS
 			: INTERACTIVE_FIX_MAX_AGE_MS;
-		if (!this.#canSample() || !this.#fixStale(maxAgeMs)) return current;
+		if (!this.#canSample()) return current;
 		const prompt = this.#promptAllowed && !this.#suspended;
-		const outcome = await this.#timeboxedFix(prompt);
-		if (prompt) this.#promptAllowed = false;
+		const cachedFix = this.#fixStale(maxAgeMs)
+			? null
+			: locationRequest.lastFix;
+		const outcome = cachedFix
+			? { status: "ok" as const, coords: cachedFix }
+			: await this.#timeboxedFix(prompt);
+		if (prompt && !cachedFix) this.#promptAllowed = false;
 		if (outcome === "timeout") return current;
 		if (this.#suspended) return current;
 		if (outcome.status === "ok") {
@@ -57,18 +59,17 @@ class AutoLocation {
 			return moved ? encodeGeohash(outcome.coords) : current;
 		}
 		if (outcome.status === "denied") {
-			showLocationPermissionToast();
+			reportLocationFailure(outcome);
 			setPreferences({ autoUpdateLocation: false }).catch(
 				(error: unknown) => console.error(error),
 			);
 			return current;
 		}
 		if (outcome.status === "error") {
-			console.error(outcome.error);
+			if (this.#failureReported) console.error(outcome.error);
 			this.#reportOnce(() => {
-				showErrorToast({
-					label: "Failed to update your location automatically",
-					error: outcome.error,
+				reportLocationFailure(outcome, {
+					label: t("browse.location.errors.autoUpdateFailed"),
 				});
 			});
 		}
@@ -84,7 +85,7 @@ class AutoLocation {
 
 	#canSample(): boolean {
 		if (!isMobilePlatform()) return false;
-		if (!getPreferencesSnapshot().autoUpdateLocation) return false;
+		if (!preferencesSnapshot().autoUpdateLocation) return false;
 		if (locationRequest.pending) return false;
 		return !(typeof document !== "undefined" && document.hidden);
 	}

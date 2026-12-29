@@ -1,28 +1,32 @@
 <script lang="ts">
+	import type { Snippet } from "svelte";
+
+	import { t } from "#lib/i18n/index.ts";
 	import {
 		previewFromMessage,
+		quoteIsUserText,
 		quoteLabel,
-	} from "$lib/model/messaging/message-preview";
-	import type { QuotedMessage } from "$lib/model/messaging/messages";
+	} from "#lib/model/messaging/message-preview.ts";
+	import type { QuotedMessage } from "#lib/model/messaging/messages.ts";
 	import { getMessageContext, getMessageMetaContext } from "./context";
 
-	let { quoted }: { quoted: QuotedMessage } = $props();
+	let { quoted, children }: { quoted?: QuotedMessage; children?: Snippet } =
+		$props();
 
 	const { isOut } = $derived(getMessageContext()());
+
 	const { clone } = $derived(getMessageMetaContext()());
 
-	const label = $derived(quoteLabel(previewFromMessage(quoted)));
+	const preview = $derived(quoted ? previewFromMessage(quoted) : null);
+	const label = $derived(preview ? quoteLabel(preview) : null);
+	const userText = $derived(preview ? quoteIsUserText(preview) : false);
 </script>
 
 <div
 	data-slot="message-quote"
 	class={[
-		"mb-1 flex max-w-100 items-end",
-		{
-			"flex-row-reverse": isOut,
-			"ms-3": !isOut && !clone,
-			"me-3": isOut && !clone,
-		},
+		"mb-1 flex w-fit max-w-100 items-end",
+		{ "flex-row-reverse": isOut },
 	]}
 >
 	<div
@@ -34,9 +38,20 @@
 			},
 		]}
 	></div>
-	<span
-		class="mx-1 min-w-0 rounded-xl bg-muted px-3 py-1.5 text-sm text-muted-foreground"
+	<div
+		inert={clone}
+		class={[
+			"mx-1 min-w-0 rounded-xl bg-muted text-sm text-muted-foreground",
+			{ "p-2": !!children, "px-3 py-1.5": !children },
+		]}
 	>
-		<span class="line-clamp-1">{label}</span>
-	</span>
+		{#if label}
+			<span class="sr-only select-none"
+				>{t("chat.message.a11y.inReplyTo")}</span
+			>
+			<span class="line-clamp-1" translate={userText ? "no" : undefined}
+				>{label}</span
+			>{/if}
+		{@render children?.()}
+	</div>
 </div>

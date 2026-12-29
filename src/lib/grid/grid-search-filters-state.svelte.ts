@@ -1,65 +1,43 @@
-import { showErrorToast } from "$lib/api/error-toast";
-import {
-	getPreferences,
-	setPreferences,
-} from "$lib/app-data/preferences.svelte";
-import {
-	defaultFilters,
-	type GridSearchFilters,
-} from "$lib/model/browse/grid/filters";
-import { deepEqual } from "$lib/util/deep-equal";
+import { getTags } from "#lib/api/users/tags.ts";
+import { PersistedFiltersState } from "#lib/app-data/persisted-filters-state.svelte.ts";
+import { defaultFilters, tagCatalog } from "#lib/model/browse/grid/filters.ts";
+import { withDeadline } from "#lib/util/deadline.ts";
+import { deepEqual } from "#lib/util/deep-equal.ts";
 
-export class GridSearchFiltersState {
-	value: GridSearchFilters | null = $state(null);
-	onQueryChange: () => void;
-	ready: Promise<void>;
+const TAG_LOOKUP_DEADLINE_MS = 5_000;
 
+export class GridSearchFiltersState extends PersistedFiltersState<"gridSearchFilters"> {
 	constructor({ onQueryChange }: { onQueryChange: () => void }) {
-		this.onQueryChange = onQueryChange;
-		this.ready = this.#load();
+		super({
+			key: "gridSearchFilters",
+			defaults: defaultFilters,
+			labels: {
+				load: "browse.grid.searchFilters.errors.loadFailed",
+				save: "browse.grid.searchFilters.errors.updateFailed",
+			},
+			onQueryChange,
+		});
 	}
 
-	snapshot(): GridSearchFilters {
-		return { ...(this.value ?? defaultFilters) };
-	}
-
-	set(gridSearchFilters: Partial<GridSearchFilters>) {
-		const oldValue = this.value;
-		const newValue = Object.assign({}, oldValue, gridSearchFilters);
-		if (!deepEqual(oldValue, newValue)) {
-			this.value = newValue;
-			void this.#save();
-			this.onQueryChange();
-		}
-	}
-
-	resetFilters() {
-		this.value = { ...defaultFilters };
-		void this.#save();
-	}
-
-	reset() {
-		this.value = { ...defaultFilters };
-	}
-
-	async #load() {
+	async resolveTagKeys(): Promise<void> {
 		try {
-			const { gridSearchFilters } = await getPreferences();
-			this.value = gridSearchFilters ?? defaultFilters;
+			await this.#replaceTagTexts();
 		} catch (error) {
 			console.error(error);
-			showErrorToast({ label: "Failed to load filters", error });
 		}
 	}
 
-	async #save() {
-		try {
-			if (this.value !== null) {
-				await setPreferences({ gridSearchFilters: this.value });
-			}
-		} catch (error) {
-			console.error(error);
-			showErrorToast({ label: "Failed to update filters", error });
-		}
+	async #replaceTagTexts() {
+		if (!this.value?.tagsEnabled || this.value.tags.length === 0) return;
+		const tags = [...this.value.tags];
+		const languages = await withDeadline({
+			work: getTags,
+			ms: TAG_LOOKUP_DEADLINE_MS,
+		});
+		const keys = tagCatalog({ languages }).keysOf(tags);
+		if (!this.value || !deepEqual(this.value.tags, tags)) return;
+		if (deepEqual(keys, tags)) return;
+		this.value = { ...this.value, tags: keys };
+		void this.save();
 	}
 }

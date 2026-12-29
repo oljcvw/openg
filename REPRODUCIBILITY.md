@@ -2,17 +2,19 @@
 
 Reproducibility verifies that a released artifact was built from a given source code snapshot. This is stronger than a simple artifact signature check, because it means you trust the code rather than whoever built it. Reproducibility verification requires [building](./BUILDING.md) the artifact in a deterministic way with pinned toolchain on a canonical OS and CPU arch. This means, you must pull ~30 GB of environment, allocate ~12 GB of RAM and run the build which takes up to 4 hours. If you trust Open Grind developers, simply [verify the signature](./BUILDING.md#verify-minisign-signature) instead.
 
-The Linux, Windows and macOS recipes need a checkout with submodules — `git clone --recurse-submodules https://git.opengrind.org/open-grind/open-grind.git`, or `git submodule update --init` after switching tags. `src-tauri/vendor/grindr-google-oauth-webextension` is compiled into the desktop binaries; without it the build fails in `include_str!`.
+The Linux, Windows, macOS and iOS recipes need a checkout with submodules — `git clone --recurse-submodules https://git.opengrind.org/open-grind/open-grind.git`, or `git submodule update --init` after switching tags. `src-tauri/vendor/grindr-google-oauth-webextension` is compiled into the desktop and iOS binaries; without it the build fails in `include_str!`.
 
 - [Open Grind Reproducibility](#open-grind-reproducibility)
     - [Trusting the build environment](#trusting-the-build-environment)
         - [Verifying Nix and flake.lock](#verifying-nix-and-flakelock)
         - [Verifying the Gradle wrapper jar](#verifying-the-gradle-wrapper-jar)
+    - [Rebuilds on GitHub](#rebuilds-on-github)
     - [Pinned inputs](#pinned-inputs)
     - [Android](#android)
     - [Linux](#linux)
     - [Windows](#windows)
     - [macOS](#macos)
+    - [iOS](#ios)
 
 ## Trusting the build environment
 
@@ -30,13 +32,25 @@ grep -A3 '"nixpkgs"' flake.lock # note the "rev" value
 
 ### Verifying the Gradle wrapper jar
 
-The wrapper jar at `src-tauri/gen/android/gradle/wrapper/gradle-wrapper.jar` is committed and pinned to Gradle 8.14.5.
+The wrapper jar at `src-tauri/gen/android/gradle/wrapper/gradle-wrapper.jar` is committed and pinned to Gradle 8.14.6.
 
 ```bash
 shasum -a 256 src-tauri/gen/android/gradle/wrapper/gradle-wrapper.jar
-# -> 7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172
-# Compare against Gradle's published checksums at https://gradle.org/release-checksums/#8.14.5
+# -> ad16bca46cb71bb5887c546860d93992aeee35c1fdaf4a242b0a612375d937e0
+# Compare against Gradle's published checksums at https://gradle.org/release-checksums/#8.14.6
 ```
+
+## Rebuilds on GitHub
+
+GitHub rebuilds every release after v0.1.0-rc.2.1 from its signed tag in the [official mirror](https://github.com/open-grind/open-grind), macOS and iOS included. Releases are signed without this check. Once a release is published, GitHub compares the published files with its own builds and attests them only if they match. The IPA is attested separately and can follow later, because GitHub often has no Mac with Xcode 27 free.
+
+Check the attestation of a downloaded file with the [GitHub CLI](https://cli.github.com):
+
+```bash
+gh attestation verify /path/to/file --repo open-grind/open-grind
+```
+
+A valid attestation means that this file passed the comparison. The APKs and the macOS zip are signed after the build, so they are compared as described in [Android](#android) and [macOS](#macos).
 
 ## Pinned inputs
 
@@ -58,6 +72,7 @@ Every input that affects the output bytes is pinned in exactly one place:
 
 - **Canonical builder:** Linux x86_64; `nix run .#build-android`
 - **Official releases:** multiple providers in `build.yml` CI and F-Droid
+- **F-Droid:** per-ABI builds use [`ci/fdroid/build-android.sh`](./ci/fdroid/build-android.sh) instead of Nix, with Node.js from Debian. Node.js 22.17 to 26 build the same frontend; Bun's built-in `node` does not, so the script stops when `node` is missing
 - Cross-compilation table **for Android builds**:
 
     |            | On x86_64   | On arm64                 |
@@ -70,7 +85,7 @@ Every input that affects the output bytes is pinned in exactly one place:
 
     | Component                               | Where it's pinned                                                |
     | --------------------------------------- | ---------------------------------------------------------------- |
-    | JDK                                     | `flake.nix` (`jdk21_headless`)                                   |
+    | JDK                                     | `nix/android.nix` (`jdk21_headless`)                             |
     | Android compileSdk / minSdk / targetSdk | `src-tauri/gen/android/gradle.properties`                        |
     | Android build-tools                     | `src-tauri/gen/android/gradle.properties`                        |
     | Android NDK                             | `src-tauri/gen/android/gradle.properties`                        |
@@ -89,10 +104,10 @@ Needs `apksigcopier` and `apksigner`, both on `PATH` in `nix develop .#android`.
 # 1. Reproduce the unsigned APK locally
 git checkout v<tag>
 nix run .#build-android
-LOCAL="$(find src-tauri/gen/android/app/build/outputs/apk/universal/release -name '*-unsigned.apk')"
 
 # 2. Fetch from https://git.opengrind.org/open-grind/open-grind/releases
-PUBLISHED=/path/to/open-grind-v<tag>-android.apk
+PUBLISHED=/path/to/open-grind-v<tag>-android-arm64-v8a.apk
+LOCAL="$(find src-tauri/gen/android/app/build/outputs/apk -name "$(basename "$PUBLISHED" .apk)-unsigned.apk")"
 RELEASE_CERT=2805fdd8f0badb9424d3244c5e5b3473cef5b8798ec1117382e89eda45c3658c # KEYS.md
 
 # 3. Confirm the content reproduces
@@ -137,6 +152,7 @@ fi
 ```bash
 # 1. Reproduce the app locally
 git checkout v<tag>
+rm -rf src-tauri/target/release/bundle/deb src-tauri/target/release/bundle/appimage
 podman build -t open-grind-linux ci/linux
 podman run --rm -v "$PWD:/work" open-grind-linux sh ci/linux/build.sh
 
@@ -224,7 +240,7 @@ fi
 ## macOS
 
 - **Canonical builder:** macOS on Apple Silicon
-- **Official releases:** Built locally, not attested
+- **Official releases:** Built locally; releases after v0.1.0-rc.2.1 are also [rebuilt on GitHub](#rebuilds-on-github)
 - Cross-compilation table **for macOS builds**:
 
     |          | On x86_64 | on arm64    |
@@ -233,56 +249,87 @@ fi
 
 - Pinned inputs:
 
-    | Component                         | Where it's pinned                                          |
-    | --------------------------------- | ---------------------------------------------------------- |
-    | macOS C toolchain (clang, cc, ld) | `flake.lock` (nixpkgs clang wrapper)                       |
-    | macOS SDK                         | `flake.lock` (nixpkgs `apple-sdk`, exported as `SDKROOT`)  |
-    | `plutil` (Info.plist)             | `flake.lock` (nixpkgs `xcbuild`)                           |
-    | Checkout path and `CARGO_HOME`    | remapped to `/open-grind` and `/cargo` by `nix/common.nix` |
+    | Component                                        | Where it's pinned                                          |
+    | ------------------------------------------------ | ---------------------------------------------------------- |
+    | macOS C toolchain (clang, cc, ld)                | `flake.lock` (nixpkgs clang wrapper)                       |
+    | macOS SDK                                        | `flake.lock` (nixpkgs `apple-sdk`, exported as `SDKROOT`)  |
+    | `plutil` (Info.plist)                            | `flake.lock` (nixpkgs `xcbuild`)                           |
+    | Checkout path and `CARGO_HOME`                   | remapped to `/open-grind` and `/cargo` by `nix/common.nix` |
+    | Ad-hoc signature                                 | `flake.lock` (nixpkgs `rcodesign`)                         |
+    | Zip archive                                      | `flake.lock` (nixpkgs `zip`)                               |
+    | `lipo`, `install_name_tool`, `codesign_allocate` | `flake.lock` (nixpkgs `cctools`)                           |
+    | App icon (`Assets.car`, `icon.icns`)             | `src-tauri/icons/`, committed (`actool` output varies)     |
 
-`codesign` and `ditto` come from macOS itself and cannot be pinned by Nix. Neither affects the compiled code: `ditto` only packs the archive, and the signature is removed from both sides before comparing.
-
-A signature cannot be reproduced without its key, and removing one does not restore the pre-signing bytes, so both sides are brought to the same state instead: re-sign ad-hoc, remove that signature, delete the signature directory. That normalization is signing identity-independent. Stripping also hides the hardened runtime and the entitlements, so step 3 checks those first.
+Releases are signed with a Developer ID of the Apple team [KEYS.md](./KEYS.md) publishes and notarized by Apple. `--resign-ad-hoc` checks that a release holds nothing but the app, is notarized, carries only the microphone entitlement in `src-tauri/macos.entitlements.plist` and requires that team, then removes the notarization ticket and signs the app ad-hoc with the pinned `rcodesign`, which turns it back into the zip a local build produces.
 
 ```bash
-# 1. Reproduce the app locally
+# 1. Reproduce the zip locally
 git checkout v<tag>
 nix run .#build-macos
-LOCAL="src-tauri/target/universal-apple-darwin/release/bundle/macos/Open Grind.app"
+LOCAL=src-tauri/target/release/artifacts/open-grind-v<tag>-macos.zip
 
 # 2. Fetch from https://git.opengrind.org/open-grind/open-grind/releases
 PUBLISHED=/path/to/open-grind-v<tag>-macos.zip
-WORK=$(mktemp -d)
-ditto -x -k "$PUBLISHED" "$WORK/published"
-APP="$(find "$WORK/published" -maxdepth 1 -name '*.app')"
 
-# 3. Confirm the published app is hardened as released
-if codesign -dvvv "$APP" 2>&1 | grep -q 'flags=.*runtime' &&
-  ! codesign -d --entitlements - --xml "$APP" 2>/dev/null | grep -q get-task-allow; then
-  echo "✓ hardened runtime on, no debug entitlement"
+# 3. Re-sign the release ad-hoc
+nix run .#build-macos -- --resign-ad-hoc "$PUBLISHED"
+RESIGNED=src-tauri/target/release/ad-hoc/open-grind-v<tag>-macos.zip
+
+# 4. Confirm the zip reproduces
+shasum -a 256 "$LOCAL" "$RESIGNED"
+if cmp -s "$LOCAL" "$RESIGNED"; then
+  echo "✓ zip matches"
 else
-  echo "✗ published app is not hardened as released, do not run it" >&2
+  echo "✗ zip mismatch, local build does not match the published zip" >&2
   exit 1
 fi
+```
 
-# 4. Confirm the content reproduces
-app_content_hash() {
-  copy="$(mktemp -d)/app"
-  ditto "$1" "$copy"
-  codesign --force --deep --sign - "$copy" >/dev/null 2>&1
-  codesign --remove-signature "$copy" >/dev/null 2>&1
-  rm -rf "$copy/Contents/_CodeSignature" "$copy/Contents/CodeResources"
-  find "$copy" \! -type d | sort | while IFS= read -r entry; do
-    printf '%s  %s\n' \
-      "$(shasum -a 256 "$entry" | cut -c1-64)" \
-      "${entry#"$copy"}"
-  done
-}
+## iOS
 
-if diff <(app_content_hash "$LOCAL") <(app_content_hash "$APP"); then
-  echo "✓ app hash checksum matches"
+- **Canonical builder:** macOS on Apple Silicon with Xcode 27.0 (build 27A266a, iOS SDK build 24A430) selected by `xcode-select`
+- **Official releases:** Built locally; releases after v0.1.0-rc.2.1 are also [rebuilt on GitHub](#rebuilds-on-github). Only the sideload IPA can be compared byte for byte: Apple encrypts (FairPlay) and re-signs TestFlight and AltStore PAL builds
+- Cross-compilation table **for iOS builds**:
+
+    |          | On x86_64 | on arm64    |
+    | -------- | --------- | ----------- |
+    | On macOS | Untested  | _Canonical_ |
+
+- Pinned inputs:
+
+    | Component                                         | Where it's pinned                                                            |
+    | ------------------------------------------------- | ---------------------------------------------------------------------------- |
+    | Xcode (clang, ld, Swift, `ibtool`) and iOS SDK    | `scripts/ios/sideload.ts`, checked before the build and in Info.plist        |
+    | Rust toolchain with `llvm-tools`, CMake, Perl, Go | `rust-toolchain.toml` (Rust version) and `flake.lock`                        |
+    | Checkout path and `CARGO_HOME`                    | remapped to `/open-grind` and `/cargo` by `nix/common.nix` and `nix/ios.nix` |
+    | `Info.plist`                                      | rewritten with sorted keys and without `BuildMachineOSBuild`                 |
+    | Mach-O `LC_UUID`                                  | recomputed from the stripped binary, also in the archive's dSYM              |
+    | SwiftRs, the Swift package Tauri uses             | commit in `src-tauri/patches/tauri@2.11.6.patch`                             |
+    | Objective-C stubs                                 | `-objc_stubs_small` in `src-tauri/gen/apple/project.yml`                     |
+    | Ad-hoc signature                                  | `flake.lock` (nixpkgs `rcodesign`)                                           |
+    | Zip archive                                       | `flake.lock` (nixpkgs `zip`)                                                 |
+    | `codesign_allocate`                               | `flake.lock` (nixpkgs `cctools`)                                             |
+    | App icon (`Assets.car`)                           | `src-tauri/gen/apple/AppIcon/`, committed (`actool` output varies)           |
+
+Up to v0.1.0-rc.2.1, `ld` picks one of two equal entries for these stubs at random, so only about every second build matches the release. If yours doesn't, build again.
+
+The IPA is signed ad-hoc without entitlements, so sideloaders re-sign it with their own identity. It leaves out the notification service extension, which only works with Open Grind's push entitlement.
+
+```bash
+# 1. Reproduce the IPA locally
+git checkout v<tag>
+nix run .#build-ios
+LOCAL=src-tauri/target/release/artifacts/open-grind-v<tag>-ios.ipa
+
+# 2. Fetch from https://git.opengrind.org/open-grind/open-grind/releases
+PUBLISHED=/path/to/open-grind-v<tag>-ios.ipa
+
+# 3. Confirm the IPA reproduces
+shasum -a 256 "$LOCAL" "$PUBLISHED"
+if cmp -s "$LOCAL" "$PUBLISHED"; then
+  echo "✓ IPA matches"
 else
-  echo "✗ app hash checksum mismatch, local build does not match the published app" >&2
+  echo "✗ IPA mismatch, local build does not match the published IPA" >&2
   exit 1
 fi
 ```

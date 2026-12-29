@@ -1,4 +1,4 @@
-import { env } from "$env/dynamic/public";
+import { PUBLIC_BACKDROP_BLUR } from "$app/env/public";
 import z from "zod";
 
 export const backdropBlurQualitySchema = z.enum([
@@ -17,19 +17,6 @@ export const BACKDROP_BLUR_QUALITY_ORDER = [
 	"max",
 ] as const satisfies readonly BackdropBlurQuality[];
 
-export const BACKDROP_BLUR_QUALITY_LABELS: Record<BackdropBlurQuality, string> =
-	{ off: "Off", min: "Low", medium: "Medium", max: "Full" };
-
-export const BACKDROP_BLUR_QUALITY_DESCRIPTIONS: Record<
-	BackdropBlurQuality,
-	string
-> = {
-	off: "No blur. Bars and menus use solid shading instead.",
-	min: "A single light blur behind bars and menus.",
-	medium: "A softer gradient blur. Best on older devices.",
-	max: "The full gradient blur.",
-};
-
 export const UNCALIBRATED_BACKDROP_BLUR_QUALITY =
 	"max" satisfies BackdropBlurQuality;
 
@@ -47,8 +34,7 @@ export function backdropFilterSupported(): boolean {
 }
 
 export function configuredBackdropBlurQuality(): BackdropBlurQuality | null {
-	const configured = backdropBlurQualitySchema.safeParse(
-		env.PUBLIC_BACKDROP_BLUR,
-	);
+	const configured =
+		backdropBlurQualitySchema.safeParse(PUBLIC_BACKDROP_BLUR);
 	return configured.success ? configured.data : null;
 }

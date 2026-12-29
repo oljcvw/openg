@@ -1,15 +1,16 @@
 <script lang="ts">
 	import { untrack } from "svelte";
 
-	import { getPreferencesSnapshot } from "$lib/app-data/preferences.svelte";
+	import { preferencesSnapshot } from "#lib/app-data/preferences.svelte.ts";
 	import {
 		closestMaxDistanceStep,
 		DEFAULT_MAX_DISTANCE_STEP,
 		maxDistanceLabel,
 		maxDistanceMetres,
-	} from "$lib/components/filters/distance/distance-steps";
-	import DistanceFilterSlider from "$lib/components/filters/distance/DistanceFilterSlider.svelte";
-	import FilterDrawer from "$lib/components/filters/FilterDrawer.svelte";
+	} from "#lib/components/filters/distance/distance-steps.ts";
+	import DistanceFilterSlider from "#lib/components/filters/distance/DistanceFilterSlider.svelte";
+	import FilterDrawer from "#lib/components/filters/FilterDrawer.svelte";
+	import { t } from "#lib/i18n/index.ts";
 
 	let {
 		open = $bindable(),
@@ -21,7 +22,7 @@
 		onapply: (distanceMetres: number | null) => void;
 	} = $props();
 
-	const units = $derived(getPreferencesSnapshot().units);
+	const units = $derived(preferencesSnapshot().units);
 
 	let enabled = $state(false);
 	let step = $state(DEFAULT_MAX_DISTANCE_STEP);
@@ -41,8 +42,8 @@
 <FilterDrawer
 	bind:open
 	bind:enabled
-	title="Distance"
-	switchLabel="Filter by distance"
+	title={t("common.filters.distance.label")}
+	switchLabel={t("common.filters.distance.a11y.toggle")}
 	onreset={() => (step = DEFAULT_MAX_DISTANCE_STEP)}
 	onapply={() => onapply(enabled ? maxDistanceMetres({ step, units }) : null)}
 >

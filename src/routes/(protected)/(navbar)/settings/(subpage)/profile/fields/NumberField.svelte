@@ -1,8 +1,8 @@
 <script lang="ts">
 	import { untrack } from "svelte";
 
-	import Field from "$lib/components/fields/Field.svelte";
-	import { Input } from "$lib/components/ui/input";
+	import Field from "#lib/components/fields/Field.svelte";
+	import { Input } from "#lib/components/ui/input/index.ts";
 
 	let {
 		label,
@@ -12,6 +12,7 @@
 		step = 1,
 		unit,
 		placeholder,
+		onfocus,
 	}: {
 		label: string;
 		value: number | null;
@@ -20,6 +21,7 @@
 		step?: number;
 		unit?: string;
 		placeholder?: string;
+		onfocus?: () => void;
 	} = $props();
 
 	const allowsDecimal = $derived(step % 1 !== 0);
@@ -68,23 +70,29 @@
 </script>
 
 <Field {label}>
-	<div class="relative">
-		<Input
-			type="text"
-			inputmode={allowsDecimal ? "decimal" : "numeric"}
-			bind:value={text}
-			oninput={handleInput}
-			onfocus={() => (focused = true)}
-			onblur={commit}
-			{placeholder}
-			class={{ "pr-10": unit }}
-		/>
-		{#if unit}
-			<span
-				class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted-foreground"
-			>
-				{unit}
-			</span>
-		{/if}
-	</div>
+	{#snippet control({ id })}
+		<div class="relative">
+			<Input
+				{id}
+				type="text"
+				inputmode={allowsDecimal ? "decimal" : "numeric"}
+				bind:value={text}
+				oninput={handleInput}
+				onfocus={() => {
+					focused = true;
+					onfocus?.();
+				}}
+				onblur={commit}
+				{placeholder}
+				class={{ "pr-10": unit }}
+			/>
+			{#if unit}
+				<span
+					class="pointer-events-none absolute inset-y-0 right-3 flex items-center text-sm text-muted-foreground"
+				>
+					{unit}
+				</span>
+			{/if}
+		</div>
+	{/snippet}
 </Field>

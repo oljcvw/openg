@@ -1,165 +1,197 @@
 <script lang="ts">
-	import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-	import {
-		ArrowBendUpLeftIcon,
-		ArrowUUpLeftIcon,
-		CopyIcon,
-		FlagIcon,
-		TrashIcon,
-		WarningCircleIcon,
-	} from "phosphor-svelte";
-	import { toast } from "svelte-sonner";
+	import ArrowBendUpLeftIcon from "phosphor-svelte/lib/ArrowBendUpLeftIcon";
+	import ArrowClockwiseIcon from "phosphor-svelte/lib/ArrowClockwiseIcon";
+	import ArrowUUpLeftIcon from "phosphor-svelte/lib/ArrowUUpLeftIcon";
+	import CopyIcon from "phosphor-svelte/lib/CopyIcon";
+	import FlagIcon from "phosphor-svelte/lib/FlagIcon";
+	import TrashIcon from "phosphor-svelte/lib/TrashIcon";
+	import WarningCircleIcon from "phosphor-svelte/lib/WarningCircleIcon";
 	import type { ComponentProps } from "svelte";
 
-	import fireEmoji from "$lib/assets/emojis/fire/32px.png";
-	import ToastUnimplemented from "$lib/components/feedback/ToastUnimplemented.svelte";
-	import ContextMenu from "$lib/components/shared/ContextMenu.svelte";
-	import { Button } from "$lib/components/ui/button";
+	import { copyToClipboard } from "#lib/api/error-copy.ts";
+	import fireEmoji from "#lib/assets/emojis/fire/32px.png";
+	import ContextMenu from "#lib/components/shared/ContextMenu.svelte";
+	import ContextMenuPanel from "#lib/components/shared/ContextMenuPanel.svelte";
+	import { Button } from "#lib/components/ui/button/index.ts";
+	import { t } from "#lib/i18n/index.ts";
+	import Rich from "#lib/i18n/Rich.svelte";
+	import { screenReaderRunning } from "#lib/platform/screen-reader.svelte.ts";
 
 	let {
 		textContent,
 		reactionAvailable,
+		openedByKeyboard = false,
 		onDelete,
 		onUnsend,
+		onRetry,
 		onCopyError,
 		onReply,
+		onReport,
 		onReact,
 		...props
 	}: ComponentProps<typeof ContextMenu> & {
 		textContent?: string;
 		reactionAvailable?: boolean;
+		openedByKeyboard?: boolean;
 		onDelete?: () => void;
 		onUnsend?: () => void;
+		onRetry?: () => void;
 		onCopyError?: () => void;
 		onReply?: () => void;
+		onReport?: () => void;
 		onReact?: (reactionId: number) => void;
 	} = $props();
+
+	// A screen reader keeps the double tap that reacts for itself.
+	const doubleTapTaken = $derived(openedByKeyboard || screenReaderRunning());
 </script>
 
 <ContextMenu {...props}>
-	{#snippet children(placement)}
+	{#snippet header()}
 		{#if reactionAvailable}
-			<!-- a cursor cannot double-tap, so it gets the reaction itself
-			     where a touchscreen gets the hint -->
 			<span
 				class={[
-					"mb-2 block w-45 text-center text-foreground/50 text-shadow-sm can-hover:hidden",
+					"-mx-1.5 mt-1 mb-2 block text-center text-balance text-foreground/50 contain-inline-size text-shadow-sm",
 					{
-						"-mt-8": !placement.startsWith("bottom"),
-						"mt-1": placement.startsWith("bottom"),
+						hidden: doubleTapTaken,
+						"can-hover:hidden": !doubleTapTaken,
 					},
 				]}
 			>
-				Double tap to <img
-					src={fireEmoji}
-					alt="react with fire"
-					width="16"
-					height="16"
-					class="inline align-middle"
-					draggable="false"
-				/>
+				<Rich key="chat.message.contextMenu.doubleTapToReact">
+					{#snippet fireIcon(text)}<img
+							src={fireEmoji}
+							alt={text}
+							width="16"
+							height="16"
+							class="inline align-middle"
+							draggable="false"
+						/>{/snippet}
+				</Rich>
 			</span>
+		{/if}
+	{/snippet}
+	<ContextMenuPanel label={t("chat.message.a11y.actions")}>
+		{#snippet leading()}
+			{#if reactionAvailable}
+				<Button
+					variant="ghost"
+					size="icon-lg"
+					role="menuitem"
+					aria-label={t(
+						"chat.message.contextMenu.a11y.reactWithFire",
+					)}
+					class={[
+						"mt-1 mb-2 self-start rounded-full bg-black/80",
+						{ "hidden can-hover:inline-flex": !doubleTapTaken },
+					]}
+					onclick={() => {
+						onReact?.(1);
+						props.onClose();
+					}}
+				>
+					<img
+						src={fireEmoji}
+						alt=""
+						width="20"
+						height="20"
+						draggable="false"
+					/>
+				</Button>
+			{/if}
+		{/snippet}
+		{#if onReply}
 			<Button
 				variant="ghost"
-				size="icon-lg"
-				aria-label="React with fire"
-				class={[
-					"mb-2 hidden self-start rounded-full bg-black/80 can-hover:inline-flex",
-					{
-						"-mt-8": !placement.startsWith("bottom"),
-						"mt-1": placement.startsWith("bottom"),
-					},
-				]}
+				role="menuitem"
 				onclick={() => {
-					onReact?.(1);
+					onReply();
 					props.onClose();
 				}}
 			>
-				<img
-					src={fireEmoji}
-					alt=""
-					width="20"
-					height="20"
-					draggable="false"
-				/>
+				<ArrowBendUpLeftIcon />
+				{t("chat.message.contextMenu.reply")}
 			</Button>
 		{/if}
-		<div
-			class="flex w-45 flex-col rounded-xl bg-black/80 p-1 *:justify-start *:active:translate-y-0!"
-		>
-			{#if onReply}
-				<Button
-					variant="ghost"
-					onclick={() => {
-						onReply();
-						props.onClose();
-					}}
-				>
-					<ArrowBendUpLeftIcon /> Reply
-				</Button>
-			{/if}
-			{#if textContent !== undefined}
-				<Button
-					variant="ghost"
-					onclick={() => {
-						writeText(textContent)
-							.then(() => {
-								toast.success("Message copied to clipboard");
-								props.onClose();
-							})
-							.catch((error) => console.error(error));
-					}}
-				>
-					<CopyIcon /> Copy message
-				</Button>
-			{/if}
-			{#if onCopyError}
-				<Button
-					variant="ghost"
-					onclick={() => {
-						onCopyError();
-						props.onClose();
-					}}
-				>
-					<WarningCircleIcon /> Copy error
-				</Button>
-			{/if}
+		{#if textContent !== undefined}
 			<Button
 				variant="ghost"
+				role="menuitem"
 				onclick={() => {
-					onDelete?.();
+					void copyToClipboard({
+						text: textContent,
+						copiedMessage: t("chat.message.contextMenu.copied"),
+					}).then(() => props.onClose());
+				}}
+			>
+				<CopyIcon />
+				{t("chat.message.contextMenu.copy")}
+			</Button>
+		{/if}
+		{#if onRetry}
+			<Button
+				variant="ghost"
+				role="menuitem"
+				onclick={() => {
+					onRetry();
+					props.onClose();
+				}}
+			>
+				<ArrowClockwiseIcon />
+				{t("common.actions.retry")}
+			</Button>
+		{/if}
+		{#if onCopyError}
+			<Button
+				variant="ghost"
+				role="menuitem"
+				onclick={() => {
+					props.onClose();
+					onCopyError();
+				}}
+			>
+				<WarningCircleIcon />
+				{t("common.actions.copyError")}
+			</Button>
+		{/if}
+		{#if onDelete}
+			<Button
+				variant="ghost"
+				role="menuitem"
+				onclick={() => {
+					onDelete();
 					props.onClose();
 				}}
 			>
 				<TrashIcon />
-				Delete for me
+				{t("chat.message.contextMenu.deleteForMe")}
 			</Button>
-			{#if onUnsend}
-				<Button
-					variant="ghost"
-					onclick={() => {
-						onUnsend();
-						props.onClose();
-					}}
-				>
-					<ArrowUUpLeftIcon />
-					Unsend message
-				</Button>
-			{/if}
+		{/if}
+		{#if onUnsend}
 			<Button
 				variant="ghost"
+				role="menuitem"
 				onclick={() => {
-					toast(ToastUnimplemented, {
-						componentProps: {
-							feature: "Report message",
-							issue: 41,
-						},
-					});
+					onUnsend();
 					props.onClose();
 				}}
 			>
-				<FlagIcon /> Report
+				<ArrowUUpLeftIcon />
+				{t("chat.message.contextMenu.unsend")}
 			</Button>
-		</div>
-	{/snippet}
+		{/if}
+		{#if onReport}
+			<Button
+				variant="ghost"
+				role="menuitem"
+				onclick={() => {
+					props.onClose();
+					onReport();
+				}}
+			>
+				<FlagIcon />
+				{t("chat.message.contextMenu.report")}
+			</Button>
+		{/if}
+	</ContextMenuPanel>
 </ContextMenu>

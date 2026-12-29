@@ -1,31 +1,34 @@
 <script lang="ts">
 	import CaretUpIcon from "phosphor-svelte/lib/CaretUpIcon";
 
-	import { cn } from "$lib/util/utils";
+	import { t } from "#lib/i18n/index.ts";
+	import { answerStatusBarTaps } from "#lib/platform/status-bar-tap.ts";
+	import {
+		glidingToTop,
+		jumpThenGlideToTop,
+		stopGlidingToTop,
+		TOP_SLOP_PX,
+	} from "#lib/util/scroll.ts";
+	import { cn } from "#lib/util/utils.ts";
 	import ScrollJumpButton from "./ScrollJumpButton.svelte";
 
 	let {
 		container,
+		text,
+		onjump,
+		labeled = $bindable(false),
 		class: className,
 	}: {
 		container: HTMLElement | null;
+		text?: string;
+		onjump?: (jump: { keyboardFocused: boolean }) => void;
+		labeled?: boolean;
 		class?: import("svelte/elements").ClassValue;
 	} = $props();
 
-	const TOP_SLOP_PX = 16;
-	const GLIDE_TIMEOUT_MS = 1500;
-
 	let atTop = $state(true);
-	let gliding = false;
-	let glideTimer: ReturnType<typeof setTimeout> | undefined;
-
-	function releaseGlide() {
-		gliding = false;
-		clearTimeout(glideTimer);
-	}
 
 	function settle() {
-		releaseGlide();
 		atTop = (container?.scrollTop ?? 0) <= TOP_SLOP_PX;
 	}
 
@@ -34,41 +37,61 @@
 		if (!el) return;
 
 		const onScroll = () => {
-			if (!gliding || el.scrollTop <= 1) settle();
+			if (!glidingToTop(el)) settle();
 		};
 
 		settle();
 		el.addEventListener("scroll", onScroll, { passive: true });
-		el.addEventListener("scrollend", settle, { passive: true });
-		el.addEventListener("wheel", releaseGlide, { passive: true });
-		el.addEventListener("touchstart", releaseGlide, { passive: true });
+		el.addEventListener("scrollend", onScroll, { passive: true });
+		const stopAnswering = answerStatusBarTaps({
+			scroller: el,
+			scrollToTop,
+		});
 		return () => {
 			el.removeEventListener("scroll", onScroll);
-			el.removeEventListener("scrollend", settle);
-			el.removeEventListener("wheel", releaseGlide);
-			el.removeEventListener("touchstart", releaseGlide);
-			releaseGlide();
+			el.removeEventListener("scrollend", onScroll);
+			stopAnswering?.();
+			stopGlidingToTop(el);
 		};
+	});
+
+	$effect.pre(() => {
+		if (!atTop) labeled = text !== undefined;
 	});
 
 	function scrollToTop() {
 		const el = container;
 		if (!el) return;
+		const keyboardFocused =
+			document.activeElement?.matches(":focus-visible") ?? false;
 		atTop = true;
-		gliding = true;
-		clearTimeout(glideTimer);
-		glideTimer = setTimeout(settle, GLIDE_TIMEOUT_MS);
-		el.scrollTop = Math.min(el.scrollTop, el.clientHeight);
-		el.scroll({ top: 0, behavior: "smooth" });
+		onjump?.({ keyboardFocused });
+		jumpThenGlideToTop({ element: el });
 	}
 </script>
 
 {#if !atTop}
-	<ScrollJumpButton
-		label="Scroll to top"
-		class={cn("absolute inset-x-0 z-10 mx-auto w-fit", className)}
-		onclick={scrollToTop}
+	<div
+		class={cn(
+			"pointer-events-none absolute inset-x-0 z-10 flex",
+			className,
+		)}
 	>
-		<CaretUpIcon />
-	</ScrollJumpButton>
+		<span class="grow"></span>
+		<ScrollJumpButton
+			label={text === undefined
+				? t("shell.scrollToTopButton.a11y.label")
+				: t("shell.scrollToTopButton.a11y.labelWithText", { text })}
+			size={labeled ? "lg" : "icon-lg"}
+			class="pointer-events-auto shrink-0"
+			onclick={scrollToTop}
+			onoutroend={() => (labeled = false)}
+		>
+			<CaretUpIcon />
+			{#if text !== undefined}
+				{text}
+			{/if}
+		</ScrollJumpButton>
+		<span class="min-w-[var(--scroll-to-top-end,0px)] grow"></span>
+	</div>
 {/if}

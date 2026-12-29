@@ -3,8 +3,8 @@ about: Something is broken
 title: ""
 ref: "main"
 labels:
-  - bug
-  - app
+  - kind/app
+  - app/bug
 body:
   - type: markdown
     attributes:
@@ -13,10 +13,20 @@ body:
         There is a good chance it has already been reported and being worked on. If that's the case, please give the existing issue a 👍 or add a comment instead of creating a new one.
 
         **Known issues:**
-        - [Cloudflare blocking requests](https://git.opengrind.org/open-grind/open-grind/issues/81)
-        - ["Can't connect to Grindr"](https://git.opengrind.org/open-grind/open-grind/issues/198)
 
-        **Do NOT put "Something went wrong" in the title**, instead paste redacted error details and describe what happened.
+        - [Cloudflare or Grindr blocking requests](https://git.opengrind.org/open-grind/open-grind/issues/81)
+
+        - [Profiles don't load (empty profile picture)](https://git.opengrind.org/open-grind/open-grind/issues/612)
+        - [Blank profiles (e.g. after unblocking, or clicking from grid or taps)](https://git.opengrind.org/open-grind/open-grind/issues/612)
+
+        - [Honduras bypass stopped working](https://git.opengrind.org/open-grind/open-grind/issues/619)
+        - [Can no longer send expiring photos](https://git.opengrind.org/open-grind/open-grind/issues/619)
+
+        - [Google Play: "Error 8: The client version is deprecated"](https://git.opengrind.org/open-grind/open-grind/issues/606#issuecomment-5982)
+
+        Do not put "Something went wrong" in the title**, instead paste redacted error details and describe what happened.
+
+        **Do NOT upload screenshots or screen recordings of grid, profile or conversations with other people's faces or personal details.**
   - type: textarea
     id: what-happened
     attributes:
@@ -36,7 +46,7 @@ body:
     attributes:
       label: Version of Open Grind
       description: You can find this in the app's settings. Put "N/A" only if version is not applicable.
-      placeholder: e.g. v0.1.0-beta.4.1
+      placeholder: e.g. v0.1.0-rc.3
   - type: checkboxes
     id: existing-issues-searcehd
     visible: [form]

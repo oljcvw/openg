@@ -1,31 +1,32 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const tauri = vi.hoisted(() => ({ invoke: vi.fn(), isTauri: vi.fn() }));
+import { resetPlatform, runningOn } from "#lib/test/platform.ts";
+
+const tauri = vi.hoisted(() => ({ invoke: vi.fn() }));
 
 vi.mock("@tauri-apps/api/core", () => tauri);
 
-const state = (available: boolean, installed: boolean) => ({
-	available,
-	installed,
-});
+type State = { available: boolean; installed: boolean };
 
-function backendReports(available: boolean, installed: boolean) {
+function backendReports(reported: State) {
 	tauri.invoke.mockImplementation((command: string) =>
 		command === "desktop_entry_state"
-			? Promise.resolve(state(available, installed))
+			? Promise.resolve(reported)
 			: Promise.resolve(),
 	);
 }
 
-describe("the desktop entry state", () => {
+afterEach(resetPlatform);
+
+describe("the desktop entry state on Linux", () => {
 	beforeEach(() => {
 		vi.resetModules();
 		vi.clearAllMocks();
-		tauri.isTauri.mockReturnValue(true);
+		runningOn("linux");
 	});
 
 	it("offers nothing until it has been hydrated", async () => {
-		backendReports(true, false);
+		backendReports({ available: true, installed: false });
 		const { desktopEntryAvailable } =
 			await import("./desktop-entry.svelte");
 
@@ -33,7 +34,7 @@ describe("the desktop entry state", () => {
 	});
 
 	it("reports what the backend says once hydrated", async () => {
-		backendReports(true, true);
+		backendReports({ available: true, installed: true });
 		const {
 			hydrateDesktopEntryState,
 			desktopEntryAvailable,
@@ -84,7 +85,7 @@ describe("the desktop entry state", () => {
 	});
 
 	it("probes once, not on every navigation", async () => {
-		backendReports(true, false);
+		backendReports({ available: true, installed: false });
 		const { hydrateDesktopEntryState } =
 			await import("./desktop-entry.svelte");
 
@@ -94,22 +95,11 @@ describe("the desktop entry state", () => {
 		expect(tauri.invoke).toHaveBeenCalledTimes(1);
 	});
 
-	it("does not reach for the backend outside Tauri", async () => {
-		tauri.isTauri.mockReturnValue(false);
-		const { hydrateDesktopEntryState, desktopEntryAvailable } =
-			await import("./desktop-entry.svelte");
-
-		await hydrateDesktopEntryState();
-
-		expect(tauri.invoke).not.toHaveBeenCalled();
-		expect(desktopEntryAvailable()).toBe(false);
-	});
-
 	it("installs and re-reads, so the toggle shows what is on disk", async () => {
-		backendReports(true, false);
+		backendReports({ available: true, installed: false });
 		const { setDesktopEntryInstalled, desktopEntryInstalled } =
 			await import("./desktop-entry.svelte");
-		backendReports(true, true);
+		backendReports({ available: true, installed: true });
 
 		await setDesktopEntryInstalled(true);
 
@@ -118,10 +108,10 @@ describe("the desktop entry state", () => {
 	});
 
 	it("removes when switched off", async () => {
-		backendReports(true, true);
+		backendReports({ available: true, installed: true });
 		const { setDesktopEntryInstalled, desktopEntryInstalled } =
 			await import("./desktop-entry.svelte");
-		backendReports(true, false);
+		backendReports({ available: true, installed: false });
 
 		await setDesktopEntryInstalled(false);
 
@@ -139,3 +129,39 @@ describe("the desktop entry state", () => {
 		);
 	});
 });
+
+describe.each(["android", "ios", "macos", "windows"] as const)(
+	"the desktop entry state on %s",
+	(platform) => {
+		beforeEach(() => {
+			vi.resetModules();
+			vi.clearAllMocks();
+			runningOn(platform);
+			backendReports({ available: true, installed: true });
+		});
+
+		it("is unavailable without asking the backend", async () => {
+			const {
+				hydrateDesktopEntryState,
+				desktopEntryAvailable,
+				desktopEntryInstalled,
+			} = await import("./desktop-entry.svelte");
+
+			await hydrateDesktopEntryState();
+
+			expect(desktopEntryAvailable()).toBe(false);
+			expect(desktopEntryInstalled()).toBe(false);
+			expect(tauri.invoke).not.toHaveBeenCalled();
+		});
+
+		it("never writes an entry", async () => {
+			const { setDesktopEntryInstalled } =
+				await import("./desktop-entry.svelte");
+
+			await setDesktopEntryInstalled(true);
+			await setDesktopEntryInstalled(false);
+
+			expect(tauri.invoke).not.toHaveBeenCalled();
+		});
+	},
+);

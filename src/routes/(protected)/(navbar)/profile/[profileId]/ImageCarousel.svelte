@@ -1,67 +1,131 @@
 <script lang="ts">
-	import "photoswipe/style.css";
-	import { format } from "date-fns";
-	import { UserIcon } from "phosphor-svelte";
+	import LockIcon from "phosphor-svelte/lib/LockIcon";
+	import { untrack } from "svelte";
 	import z from "zod";
 	import type PhotoSwipeLightbox from "photoswipe/lightbox";
 
-	import { profileMediaUrl } from "$lib/util/media";
+	import { matureContentCovered } from "#lib/components/mature-content/mature-content.ts";
+	import UserSilhouette from "#lib/components/profile/UserSilhouette.svelte";
+	import PageIndicator from "#lib/components/shared/PageIndicator.svelte";
+	import { buttonVariants } from "#lib/components/ui/button/index.ts";
+	import Link from "#lib/components/ui/link/Link.svelte";
+	import { DISTANT_PROFILES_GUIDE } from "#lib/grid/distant-profiles-guide.ts";
+	import { formatDate, formatInteger } from "#lib/i18n/format.ts";
+	import { followLocale, t } from "#lib/i18n/index.ts";
+	import { profileMediaUrl } from "#lib/util/media.ts";
+	import { applyThumbnailHandoff } from "#lib/util/photoswipe/gallery-lightbox.ts";
 	import {
 		applyPhotoSwipeBackGesture,
 		applyPhotoSwipeErrorUi,
+		applyPhotoSwipeLabels,
+		applyPhotoSwipeOpenTracking,
 		applyPhotoSwipeThumbDimensions,
 		applyPhotoSwipeViewportSync,
-	} from "$lib/util/photoswipe";
+		CLOSE_SVG,
+		ZOOM_SVG,
+	} from "#lib/util/photoswipe/index.ts";
+	import { applyPhotoSwipePanKeys } from "#lib/util/photoswipe/pan-keys.ts";
+	import { applyProfilePhotoReply } from "#lib/util/photoswipe/profile-photo-reply.ts";
+	import { RovingFocusState } from "#lib/util/roving-focus-state.svelte.ts";
+	import { devicePixelHeight } from "./device-pixel-height";
 	import ImageCarouselItem from "./ImageCarouselItem.svelte";
 
 	let {
 		medias,
+		own = false,
+		locked = false,
+		onreply,
 	}: {
 		medias: {
 			mediaHash: string;
 			takenOnGrindr: boolean | null;
 			createdAt: number | null;
 		}[];
+		own?: boolean;
+		locked?: boolean;
+		onreply?: (reply: { imageHash: string; text: string }) => void;
 	} = $props();
 
+	const PHOTOS_LOADED_AHEAD = 2;
+	const SUBPIXEL_SNAP_PX = 1;
+	const COVER_SHOW_LINK = '[data-slot="mature-content-cover"] a[href]';
+	const LOCKED_TILE = "locked";
+
+	const covered = $derived(!own && matureContentCovered());
+
+	const tileCount = $derived(medias.length + (locked ? 1 : 0));
+
+	function linksUnderCover(item: HTMLElement) {
+		return item.matches("a[href]")
+			? [item]
+			: [...item.querySelectorAll<HTMLElement>(COVER_SHOW_LINK)];
+	}
+
+	const tiles = new RovingFocusState({
+		keys: () => [...medias.keys(), ...(locked ? [LOCKED_TILE] : [])],
+		orientation: "vertical",
+		followScroll: "first-visible",
+		get cells() {
+			return covered ? linksUnderCover : undefined;
+		},
+	});
+
 	let gallery: HTMLDivElement | null = $state(null);
+	let viewer = $state.raw<PhotoSwipeLightbox>();
+	let reach = $state(PHOTOS_LOADED_AHEAD);
+	let refreshReply = () => {};
+	const replyEnabled = $derived(!!onreply);
+	const mainClass = $derived(
+		`pswp--buttons-visible pswp--profile-carousel${replyEnabled ? " pswp--profile-reply" : ""}`,
+	);
+
+	function raiseReach(index: number) {
+		if (index > reach) reach = index;
+	}
 
 	$effect(() => {
 		if (!gallery) return;
+		let disposed = false;
 		let lightbox: PhotoSwipeLightbox | undefined;
+		let stopOpenTracking: (() => void) | undefined;
 		import("photoswipe/lightbox")
 			.then(({ default: PhotoSwipeLightbox }) => {
-				if (!gallery) return;
+				if (disposed || !gallery) return;
 				lightbox = new PhotoSwipeLightbox({
 					gallery,
 					children: ".item[href]",
 					pswpModule: () => import("photoswipe"),
-					mainClass: `pswp--buttons-visible pswp--profile-carousel`,
+					mainClass,
+					closeSVG: CLOSE_SVG,
+					zoomSVG: ZOOM_SVG,
 				});
 				applyPhotoSwipeErrorUi(lightbox);
+				applyPhotoSwipeLabels(lightbox);
+				applyPhotoSwipePanKeys(lightbox);
 				applyPhotoSwipeThumbDimensions(lightbox);
 				applyPhotoSwipeViewportSync(lightbox);
 				applyPhotoSwipeBackGesture(lightbox);
-				lightbox.on("openingAnimationStart", () => {
-					gallery?.querySelectorAll(".item").forEach((item) => {
-						if (item instanceof HTMLElement) {
-							item.style.visibility = "hidden";
-						}
-					});
+				refreshReply = applyProfilePhotoReply(lightbox, {
+					imageHash: (pswp) =>
+						onreply
+							? (
+									pswp.currSlide?.data ??
+									pswp.getItemData(pswp.currIndex)
+								).element?.dataset.mediaHash
+							: undefined,
+					onreply: (reply) => onreply?.(reply),
 				});
+				stopOpenTracking = applyPhotoSwipeOpenTracking(lightbox);
+				lightbox.on("beforeOpen", () => {
+					raiseReach(medias.length - 1);
+				});
+				applyThumbnailHandoff({ lightbox, gallery });
 				lightbox.on("change", () => {
 					gallery?.scrollTo({
 						top:
 							lightbox?.pswp?.currSlide?.data.element
 								?.offsetTop ?? 0,
 						behavior: "instant",
-					});
-				});
-				lightbox.on("destroy", () => {
-					gallery?.querySelectorAll(".item").forEach((item) => {
-						if (item instanceof HTMLElement) {
-							item.style.visibility = "visible";
-						}
 					});
 				});
 				lightbox.on("uiRegister", () => {
@@ -78,87 +142,119 @@
 										pswp.currSlide?.data.element?.dataset
 											.createdAt,
 									);
-								if (createdAt !== undefined) {
-									element.textContent = format(
-										createdAt,
-										"dd MMMM yyyy",
-									);
+								if (
+									createdAt === undefined ||
+									pswp.isDestroying
+								) {
+									return;
 								}
+								pswp.on(
+									"destroy",
+									followLocale(() => {
+										element.textContent = formatDate({
+											date: createdAt,
+											preset: "dayMonthYear",
+										});
+									}),
+								);
 							}, 0);
 						},
 					});
 				});
 
 				lightbox.init();
+				viewer = lightbox;
 			})
 			.catch((error) => console.error(error));
-		return () => lightbox?.destroy();
+		return () => {
+			disposed = true;
+			lightbox?.destroy();
+			stopOpenTracking?.();
+		};
 	});
 
-	const GAP = 4; //px
-	const PADDING_VERTICAL = 8; //px
-	const PADDING_HORIZONTAL = PADDING_VERTICAL;
-	const BULLET_SIZE = 8; //px
+	$effect(() => {
+		const enabled = replyEnabled;
+		const lightbox = viewer;
+		if (!lightbox) return;
+		lightbox.options.mainClass = mainClass;
+		const pswp = lightbox.pswp;
+		if (!pswp) return;
+		untrack(() => {
+			pswp.element?.classList.toggle("pswp--profile-reply", enabled);
+			refreshReply();
+		});
+	});
 
-	let indicatorY = $state(PADDING_VERTICAL);
-	let indicatorHeight = $state(BULLET_SIZE);
+	let scrollPosition = $state(0);
 </script>
 
-<div class="relative aspect-3/4 h-auto max-h-photo w-full">
-	{#if medias.length}
+<div
+	class="relative aspect-3/4 h-auto max-h-photo w-full"
+	{@attach devicePixelHeight}
+>
+	{#if tileCount > 0}
 		<div
-			class="carousel relative flex size-full max-h-[inherit] snap-y snap-mandatory flex-col overflow-auto *:snap-center"
+			data-slot="image-carousel-scroller"
+			class="carousel relative flex size-full max-h-(--device-pixel-height) snap-y snap-mandatory flex-col overflow-auto *:snap-center"
 			bind:this={gallery}
+			{@attach tiles.container}
 			onscroll={() => {
 				if (!gallery) return;
-				const item = gallery.scrollTop / gallery.clientHeight;
-				const frac = item % 1;
-				const stretch = Math.min(frac, 1 - frac);
-				const index = Math.floor(item);
-				const tipYp =
-					Math.min(item > 0 ? index : item, medias.length - 1) +
-					(item < medias.length - 1
-						? Math.max(0, (frac - 0.5) * 2)
-						: frac);
-				indicatorY = PADDING_VERTICAL + tipYp * (BULLET_SIZE + GAP);
-				const indicatorStretch = stretch * (BULLET_SIZE * 2 + GAP + 4);
-				indicatorHeight =
-					BULLET_SIZE +
-					(item > 0 && item < medias.length - 1
-						? indicatorStretch
-						: 0);
+				const photoHeight = gallery.getBoundingClientRect().height;
+				scrollPosition = gallery.scrollTop / photoHeight;
+				const lastVisible = Math.ceil(
+					(gallery.scrollTop - SUBPIXEL_SNAP_PX) / photoHeight,
+				);
+				raiseReach(lastVisible + PHOTOS_LOADED_AHEAD);
 			}}
 		>
 			{#each medias as { mediaHash, createdAt }, index (mediaHash + index)}
 				{@const src = profileMediaUrl({ mediaHash, size: "full" })}
 				<ImageCarouselItem
+					{@attach tiles.item(index)}
 					{src}
-					thumb={src}
+					{mediaHash}
+					eager={index <= reach}
 					{createdAt}
-					label="Profile photo {index + 1} of {medias.length}"
+					{covered}
+					label={t("profile.imageCarousel.a11y.photo", {
+						position: formatInteger(index + 1),
+						total: formatInteger(medias.length),
+					})}
 				/>
 			{/each}
+			{#if locked}
+				<div
+					data-slot="image-carousel-locked"
+					class="flex h-full max-h-[inherit] w-full shrink-0 snap-always flex-col items-center justify-center gap-3 bg-neutral-700 p-8 text-center font-medium text-balance text-neutral-100"
+				>
+					<LockIcon
+						weight="fill"
+						class="aspect-square h-auto w-1/6"
+						aria-hidden="true"
+					/>
+					<p>{t("profile.imageCarousel.locked")}</p>
+					<Link
+						{@attach tiles.item(LOCKED_TILE)}
+						href={DISTANT_PROFILES_GUIDE}
+						class={buttonVariants({ variant: "secondary" })}
+					>
+						{t("common.actions.learnMore")}
+					</Link>
+				</div>
+			{/if}
 		</div>
-		<div
-			class="absolute top-1/2 right-2 flex -translate-y-1/2 flex-col rounded-full bg-background/30 scrim p-2 backdrop-filter-(--bd-veil)"
-			style:gap="{GAP}px"
-			style:padding="{PADDING_VERTICAL}px {PADDING_HORIZONTAL}px"
-		>
-			{#each medias, i (i)}
-				<span class="block size-2 rounded-full bg-neutral-200/40"
-				></span>
-			{/each}
-			<span
-				class="absolute left-2 block w-2 rounded-full bg-neutral-300"
-				style:top="{indicatorY}px"
-				style:height="{indicatorHeight}px"
-			></span>
-		</div>
+		{#if medias.length > 0}
+			<PageIndicator
+				count={tileCount}
+				position={scrollPosition}
+				class="absolute top-1/2 right-2 -translate-y-1/2"
+			/>
+		{/if}
 	{:else}
 		<div class="absolute size-full bg-neutral-700">
-			<UserIcon
-				weight="fill"
-				color="var(--color-stone-400)"
+			<UserSilhouette
 				class="absolute top-1/2 left-1/2 size-3/4 -translate-1/2"
 			/>
 		</div>
@@ -174,17 +270,21 @@
 		.pswp--profile-carousel .pswp__button:not(.pswp__button--close) {
 			display: none;
 		}
-		.pswp--profile-carousel .pswp__button--close {
-			@apply mr-3 size-11 self-center rounded-full bg-black/55 opacity-100 backdrop-filter-(--bd-veil) focus:bg-black/55 active:bg-black/55 can-hover:hover:bg-black/75;
-		}
-		.pswp--profile-carousel .pswp__button--close .pswp__icn {
-			@apply inset-0 m-auto;
+		.pswp--profile-reply .pswp__reply-composer {
+			@apply bg-background/60;
 		}
 		.pswp--profile-carousel .pswp__created-at-label {
 			text-shadow: 1px 1px 3px var(--pswp-icon-color-secondary);
 			@apply absolute bottom-0 left-1/2 flex w-full -translate-x-1/2 items-center justify-center bg-linear-to-t from-background/60 pt-4 font-medium text-white/90;
 			height: calc(4rem + var(--safe-area-bottom));
 			padding-bottom: calc(0.5rem + var(--safe-area-bottom));
+		}
+		.pswp--profile-reply .pswp__created-at-label {
+			bottom: calc(
+				var(--pswp-reply-composer-height) + var(--safe-area-bottom)
+			);
+			height: 2.5rem;
+			padding-bottom: 0.5rem;
 		}
 	}
 </style>

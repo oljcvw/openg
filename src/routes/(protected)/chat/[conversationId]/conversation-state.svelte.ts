@@ -1,36 +1,48 @@
-import { createContext } from "svelte";
-import { toast } from "svelte-sonner";
+/* eslint max-lines: ["error", { "max": 606, "skipBlankLines": true, "skipComments": true }] -- Keep the fetch snapshot beside its reconciliation. */
 
-import { showErrorToast } from "$lib/api/error-toast";
-import { errorUrn } from "$lib/api/error-urn";
-import { markConversationAsRead } from "$lib/api/messaging/conversations";
+import { createContext } from "svelte";
+import { SvelteSet } from "svelte/reactivity";
+
+import { showErrorToast } from "#lib/api/error-toast.ts";
+import { markConversationAsRead } from "#lib/api/messaging/conversations.ts";
 import {
 	ConversationUnavailableError,
 	reactToMessage,
-	sendMessage,
-} from "$lib/api/messaging/messages";
-import { getPreferences } from "$lib/app-data/preferences.svelte";
-import { previewFromMessage } from "$lib/model/messaging/message-preview";
-import { reconciler } from "$lib/util/reconcile";
+} from "#lib/api/messaging/messages.ts";
+import { getPreferences } from "#lib/app-data/preferences.svelte.ts";
+import { t } from "#lib/i18n/index.ts";
+import { previewFromMessage } from "#lib/model/messaging/message-preview.ts";
+import { reconciler } from "#lib/util/reconcile.ts";
 import {
 	chatV1ConversationDeleteEventSchema,
 	chatV1ConversationReadEventSchema,
 	chatV1MessageSentEventSchema,
+	stopListening,
 	ws,
-} from "$lib/ws.svelte";
-import type { ConversationsState } from "$lib/chat/conversations-state.svelte";
+} from "#lib/ws.svelte.ts";
+import type { ConversationsState } from "#lib/chat/conversations-state.svelte.ts";
 import type {
 	ApiResponseMessage,
 	MessageDraft,
-	OutboundMessage,
-} from "$lib/model/messaging/messages";
+} from "#lib/model/messaging/messages.ts";
+import { DynamicMessagesRefresh } from "./dynamic-refresh";
 import {
 	matchPendingEcho,
 	mergeServerMessages,
 	type OptimisticMessage,
+	previewedMessage,
 	removeDuplicateMessages,
+	sentMessages,
 } from "./merge-messages";
 import { getConversation } from "./messages";
+import {
+	deliver,
+	Deliveries,
+	inboxPreviews,
+	type MessageDelivery,
+	pendingMessage,
+	sendBeforeSuspending,
+} from "./outgoing-messages";
 import { ReadReceiptQueue } from "./read-receipts";
 
 export type { OptimisticMessage };
@@ -39,6 +51,10 @@ export type ConversationProfile = Awaited<
 	ReturnType<typeof getConversation>
 >["profile"];
 
+function asSent(message: ApiResponseMessage): OptimisticMessage {
+	return { ...message, status: "sent" };
+}
+
 export class ConversationState {
 	messages: OptimisticMessage[] = $state([]);
 	profile: ConversationProfile | null = $state(null);
@@ -46,6 +62,7 @@ export class ConversationState {
 	loading = $state(true);
 	loadingMore = $state(false);
 	refreshing = $state(false);
+	refreshFailed = $state(false);
 	error: Error | null = $state(null);
 	lastReadTimestamp: number | null = $state(null);
 	// Resolved from the stored id on every read, so unsending, deleting or
@@ -65,10 +82,12 @@ export class ConversationState {
 	readonly ourProfileId: number;
 
 	#conversations: ConversationsState;
+	#releaseActive: () => void;
 	#readReceipts = new ReadReceiptQueue({
 		markRead: (messageId) => this.#markRead(messageId),
 	});
 	#unsubscribeReconcile: () => void;
+	readonly dynamicRefresh: DynamicMessagesRefresh;
 
 	constructor({
 		conversationId,
@@ -82,13 +101,10 @@ export class ConversationState {
 		this.conversationId = conversationId;
 		this.ourProfileId = ourProfileId;
 		this.#conversations = conversations;
-		conversations.setActive(conversationId);
-		this.lastReadTimestamp = null;
+		this.#releaseActive = conversations.setActive(conversationId);
 		void this.#initialLoad();
 
-		this.#unsubscribeReconcile = reconciler.subscribe(() =>
-			this.#reconcileMessages(),
-		);
+		this.#unsubscribeReconcile = reconciler.subscribe(() => this.refresh());
 
 		this.#wsPromises.push(
 			ws.on(
@@ -120,8 +136,7 @@ export class ConversationState {
 						if (pending) {
 							this.#adoptServerVersion({
 								message: pending,
-								serverMessageId: incoming.messageId,
-								serverTimestamp: incoming.timestamp,
+								server: incoming,
 							});
 							return;
 						}
@@ -133,10 +148,7 @@ export class ConversationState {
 					);
 					if (incoming.timestamp < newestTimestamp) return;
 
-					const msg: OptimisticMessage = {
-						...incoming,
-						status: "sent",
-					};
+					const msg = asSent(incoming);
 					this.messages = [msg, ...this.messages];
 					this.#syncCache();
 					if (msg.senderId !== this.ourProfileId) {
@@ -170,13 +182,22 @@ export class ConversationState {
 						)
 					)
 						return;
-					void this.#reconcileMessages();
+					void this.refresh();
 				},
 			),
 		);
+		this.dynamicRefresh = new DynamicMessagesRefresh({
+			conversationId,
+			messages: () => this.messages,
+			commit: (messages) => this.#commitMessages(messages),
+			reconcile: () => this.refresh(),
+			paused: () => this.error !== null,
+		});
 	}
 
 	#wsPromises: Promise<() => void>[] = [];
+	#deliveries = new Deliveries();
+	#removedIds = new SvelteSet<string>();
 
 	#destroyed = false;
 	#refreshRequestedSinceFetchStart = false;
@@ -186,25 +207,25 @@ export class ConversationState {
 	destroy(): void {
 		if (this.#destroyed) return;
 		this.#destroyed = true;
-		this.#conversations.clearActive(this.conversationId);
-		for (const promise of this.#wsPromises) {
-			promise
-				.then((unlisten) => unlisten())
-				.catch((error) => console.error(error));
-		}
+		this.#releaseActive();
+		stopListening(this.#wsPromises);
 		this.#wsPromises = [];
 		this.#unsubscribeReconcile();
 		this.#readReceipts.destroy();
+		this.dynamicRefresh.destroy();
+		this.#deliveries.discardFailed(this.messages);
 	}
 
-	async #reconcileMessages(): Promise<void> {
+	async refresh(): Promise<void> {
 		if (this.#destroyed) return;
 		if (this.loading || this.refreshing) {
 			this.#refreshRequestedSinceFetchStart = true;
 			return;
 		}
 		this.refreshing = true;
+		this.refreshFailed = false;
 		this.#refreshRequestedSinceFetchStart = false;
+		const localIdsAtFetchStart = this.messages.map((m) => m.messageId);
 		try {
 			const result = await getConversation({
 				conversationId: this.conversationId,
@@ -214,21 +235,24 @@ export class ConversationState {
 			this.profile = result.profile;
 			this.error = null;
 
-			const { messages, fresh, changed } = mergeServerMessages({
-				local: this.messages,
-				server: result.messages,
-			});
+			const { messages, fresh, changed, restartsPaging } =
+				mergeServerMessages({
+					local: this.messages,
+					server: result.messages.filter(
+						(m) => !this.#removedIds.has(m.messageId),
+					),
+					localIdsAtFetchStart,
+				});
 
 			this.#advanceLastRead(result.lastReadTimestamp);
+			if (restartsPaging) this.pageKey = result.pageKey;
 
 			if (!changed) {
 				this.#syncCache();
 				return;
 			}
 
-			this.messages = messages;
-			this.#updatePreview(this.messages.at(0));
-			this.#syncCache();
+			this.#commitMessages(messages);
 
 			for (const m of fresh) {
 				if (m.senderId === this.ourProfileId) continue;
@@ -240,11 +264,12 @@ export class ConversationState {
 		} catch (error) {
 			if (this.#destroyed) return;
 			console.error("Failed to reconcile messages", error);
+			this.refreshFailed = true;
 			if (error instanceof ConversationUnavailableError) {
 				this.error = error;
 			} else {
 				showErrorToast({
-					label: "Failed to refresh messages",
+					label: t("chat.conversation.errors.refreshFailed"),
 					error,
 					onRetry: () => void this.refresh(),
 				});
@@ -255,14 +280,16 @@ export class ConversationState {
 		}
 	}
 
+	#commitMessages(messages: OptimisticMessage[]): void {
+		this.messages = messages;
+		this.#updatePreview();
+		this.#syncCache();
+	}
+
 	#runRequestedRefresh(): void {
 		if (!this.#refreshRequestedSinceFetchStart) return;
 		this.#refreshRequestedSinceFetchStart = false;
 		void this.refresh();
-	}
-
-	refresh(): Promise<void> {
-		return this.#reconcileMessages();
 	}
 
 	retry(): void {
@@ -276,16 +303,13 @@ export class ConversationState {
 			this.conversationId,
 		);
 		if (cached) {
-			this.messages = cached.messages.map((m) => ({
-				...m,
-				status: "sent" as const,
-			}));
+			this.messages = cached.messages.map(asSent);
 			this.profile = cached.profile;
 			this.pageKey = cached.pageKey;
 			this.lastReadTimestamp = cached.lastReadTimestamp;
 			this.loading = false;
 			void this.#conversations.markRead(this.conversationId);
-			void this.#reconcileMessages();
+			void this.refresh();
 			return;
 		}
 		this.loading = true;
@@ -296,7 +320,7 @@ export class ConversationState {
 			void this.#conversations.markRead(this.conversationId);
 			if (this.#destroyed) return;
 			this.messages = removeDuplicateMessages(
-				result.messages.map((m) => ({ ...m, status: "sent" as const })),
+				result.messages.map(asSent),
 			);
 			this.profile = result.profile;
 			this.pageKey = result.pageKey;
@@ -312,25 +336,32 @@ export class ConversationState {
 		}
 	}
 
-	async loadMore(): Promise<void> {
-		if (this.loadingMore || this.pageKey === null) return;
+	async loadMore({
+		commit = (apply) => apply(),
+	}: { commit?: (apply: () => void) => void } = {}): Promise<void> {
+		const { pageKey } = this;
+		if (this.loadingMore || pageKey === null) return;
 		this.loadingMore = true;
 		try {
 			const result = await getConversation({
 				conversationId: this.conversationId,
-				pageKey: this.pageKey,
+				pageKey,
 			});
 			if (this.#destroyed) return;
-			this.messages = removeDuplicateMessages([
-				...this.messages,
-				...result.messages.map((m) => ({
-					...m,
-					status: "sent" as const,
-				})),
-			]);
-			this.pageKey = result.pageKey;
-			this.#advanceLastRead(result.lastReadTimestamp);
-			this.#syncCache();
+			if (this.pageKey !== pageKey) {
+				this.loadingMore = false;
+				return await this.loadMore({ commit });
+			}
+			commit(() => {
+				this.messages = removeDuplicateMessages([
+					...this.messages,
+					...result.messages.map(asSent),
+				]);
+				this.pageKey = result.pageKey;
+				this.loadingMore = false;
+				this.#advanceLastRead(result.lastReadTimestamp);
+				this.#syncCache();
+			});
 		} catch (error) {
 			if (this.#destroyed) return;
 			console.error(error);
@@ -338,7 +369,7 @@ export class ConversationState {
 				this.error = error;
 			} else {
 				showErrorToast({
-					label: "Failed to load more messages",
+					label: t("chat.conversation.errors.loadMoreFailed"),
 					error,
 				});
 			}
@@ -360,113 +391,110 @@ export class ConversationState {
 
 	// One call per batch: the target is read once and cleared once, so every
 	// message of a multi-photo reply quotes it, not just the first.
-	send(drafts: MessageDraft[]): void {
+	send(drafts: MessageDraft[], { includeReply = true } = {}): void {
 		if (!this.profile) return;
-		const replyToMessage = this.replyTo;
-		for (const draft of drafts) this.#sendOne({ draft, replyToMessage });
+		const replyToMessage = includeReply ? this.replyTo : null;
+		for (const draft of drafts) {
+			const optimistic = pendingMessage({
+				draft,
+				conversationId: this.conversationId,
+				senderId: this.ourProfileId,
+				replyToMessage,
+			});
+			this.messages = removeDuplicateMessages([
+				optimistic,
+				...this.messages,
+			]);
+			this.#updatePreview(optimistic);
+			void this.#deliverMessage(
+				this.#deliveries.track({
+					tempId: optimistic.messageId,
+					ref: crypto.randomUUID(),
+					draft,
+					replyToMessageId: replyToMessage?.messageId,
+				}),
+			);
+		}
 		if (replyToMessage) this.clearReplyTo();
 	}
 
-	#sendOne({
-		draft,
-		replyToMessage,
-	}: {
-		draft: MessageDraft;
-		replyToMessage: ApiResponseMessage | null;
-	}): void {
-		const tempId = `pending-${crypto.randomUUID()}`;
-		const optimistic: OptimisticMessage = {
-			...draft.optimistic,
-			messageId: tempId,
-			conversationId: this.conversationId,
-			senderId: this.ourProfileId,
-			timestamp: Date.now(),
-			unsent: false,
-			reactions: [],
-			replyToMessage,
-			status: "pending" as const,
+	resendable(messageId: string): (() => void) | undefined {
+		const failed = this.messages.find(
+			(m) => m.messageId === messageId && m.status === "error",
+		);
+		if (!failed || !this.#deliveries.retryable(messageId)) return undefined;
+		return () => {
+			const delivery = this.#deliveries.retryable(messageId);
+			if (delivery && failed.status === "error")
+				void this.#deliverMessage(delivery);
 		};
-		this.messages = removeDuplicateMessages([optimistic, ...this.messages]);
-		this.#updatePreview(optimistic);
-		void this.#resolveMessage({
-			tempId,
-			message: draft.outbound,
-			replyToMessageId: replyToMessage?.messageId,
+	}
+
+	#deliverMessage(delivery: MessageDelivery): Promise<void> {
+		return deliver({
+			delivery,
+			attempt: (again) => this.#attemptSend(again),
+			stillOpen: () => !this.#destroyed,
 		});
 	}
 
-	async #resolveMessage({
-		tempId,
-		message,
-		replyToMessageId,
-	}: {
-		tempId: string;
-		message: OutboundMessage;
-		replyToMessageId?: string;
-	}): Promise<void> {
+	async #attemptSend(delivery: MessageDelivery): Promise<void> {
+		const { tempId } = delivery;
+		if (this.#destroyed) return;
+		const findOptimistic = () =>
+			this.messages.find((m) => m.messageId === tempId);
+		const sending = findOptimistic();
+		if (!sending) return;
+		sending.status = "pending";
+		sending.sendError = undefined;
 		try {
-			const sent = await sendMessage({
+			const sent = await sendBeforeSuspending({
 				toUserId: this.profile!.profileId,
-				message,
-				replyToMessageId,
+				delivery,
 			});
+			this.#deliveries.delivered(tempId);
 			if (this.#destroyed) return;
-			const msg = this.messages.find((m) => m.messageId === tempId);
+			const msg = findOptimistic();
 			if (msg) {
-				this.#adoptServerVersion({
-					message: msg,
-					serverMessageId: sent.messageId,
-					serverTimestamp: sent.timestamp,
-				});
+				this.#adoptServerVersion({ message: msg, server: sent });
 			} else {
 				this.#syncCache();
 			}
 			void this.#conversations.ensureLoaded(this.conversationId);
 		} catch (error) {
-			const urn = errorUrn(error);
-			console.error(
-				`Failed to send message${urn === null ? "" : ` (${urn})`}`,
-				error,
-			);
-			if (
-				message.type === "ExpiringImage" &&
-				urn === "urn:gr:err:entitlement_limit"
-			) {
-				toast.error(
-					"Daily expiring photo limit reached, sending more now requires Grindr subscription",
-					{ id: "expiring-photo-limit" },
-				);
-			}
-			const msg = this.messages.find((m) => m.messageId === tempId);
+			const msg = findOptimistic();
+			const visible = !!msg && !this.#destroyed && !this.error;
 			if (msg) {
 				msg.status = "error";
 				msg.sendError = error;
 			}
-			const latestSent = this.messages.find((m) => m.status === "sent");
-			this.#updatePreview(latestSent);
+			if (
+				!this.#destroyed ||
+				inboxPreviews({
+					conversations: this.#conversations,
+					message: sending,
+				})
+			)
+				this.#updatePreview();
+			if (!visible) this.#deliveries.discard(tempId);
+			throw error;
 		}
 	}
 
 	#adoptServerVersion({
 		message,
-		serverMessageId,
-		serverTimestamp,
+		server,
 	}: {
 		message: OptimisticMessage;
-		serverMessageId: string;
-		serverTimestamp: number;
+		server: ApiResponseMessage;
 	}): void {
-		const wasNewestBeforeAdopting =
-			this.messages.at(0)?.messageId === message.messageId;
-		message.status = "sent";
-		message.messageId = serverMessageId;
-		message.timestamp = serverTimestamp;
+		const wasPreviewed =
+			previewedMessage(this.messages)?.messageId === message.messageId;
+		Object.assign(message, server, { status: "sent" as const });
 		this.#resortNewestFirst();
-		const newest = this.messages.at(0);
-		const isNewestAfterAdopting = newest?.messageId === serverMessageId;
-		if (wasNewestBeforeAdopting || isNewestAfterAdopting) {
-			this.#updatePreview(newest);
-		}
+		const isPreviewed =
+			previewedMessage(this.messages)?.messageId === server.messageId;
+		if (wasPreviewed || isPreviewed) this.#updatePreview();
 		this.#syncCache();
 	}
 
@@ -487,16 +515,10 @@ export class ConversationState {
 
 	#syncCache(): void {
 		if (!this.profile) return;
-		const cachedMessages: ApiResponseMessage[] = this.messages
-			.filter((m) => m.status === "sent")
-			.map(({ status: _status, ...rest }) => {
-				void _status;
-				return rest;
-			});
 		this.#conversations.setCachedConversation({
 			conversationId: this.conversationId,
 			data: {
-				messages: cachedMessages,
+				messages: sentMessages(this.messages),
 				profile: this.profile,
 				pageKey: this.pageKey,
 				lastReadTimestamp: this.lastReadTimestamp,
@@ -504,7 +526,7 @@ export class ConversationState {
 		});
 	}
 
-	#updatePreview(message: OptimisticMessage | undefined) {
+	#updatePreview(message = previewedMessage(this.messages)) {
 		this.#conversations.updatePreview({
 			conversationId: this.conversationId,
 			preview: previewFromMessage(message),
@@ -512,36 +534,33 @@ export class ConversationState {
 		});
 	}
 
-	remove(messageId: string) {
-		const isLatest = this.messages.at(0)?.messageId === messageId;
-
-		let revert = () => {};
+	remove(messageId: string): { revert: () => void } {
 		const index = this.messages.findIndex((m) => m.messageId === messageId);
 		const removed = this.messages[index];
-		if (removed) {
-			this.messages.splice(index, 1);
-			if (isLatest) this.#updatePreview(this.messages.at(0));
-			this.#syncCache();
-			const revertDeleteMessage = () => {
-				this.messages.splice(index, 0, removed);
-				if (isLatest) this.#updatePreview(removed);
+		if (!removed) return { revert: () => {} };
+
+		const previewed =
+			previewedMessage(this.messages)?.messageId === messageId;
+		this.#deliveries.discard(messageId);
+		this.#removedIds.add(messageId);
+		this.messages.splice(index, 1);
+		if (previewed) this.#updatePreview();
+		this.#syncCache();
+		const conversation =
+			this.messages.length === 0
+				? this.#conversations.remove(this.conversationId)
+				: null;
+
+		return {
+			revert: () => {
+				conversation?.revert();
+				this.#removedIds.delete(messageId);
+				this.messages.push(removed);
+				this.#resortNewestFirst();
+				if (previewed) this.#updatePreview();
 				this.#syncCache();
-			};
-
-			const isOnly = this.messages.length === 0;
-			let revertDeleteConversation = () => {};
-			if (isOnly) {
-				({ revert: revertDeleteConversation } =
-					this.#conversations.remove(this.conversationId));
-			}
-
-			revert = () => {
-				revertDeleteConversation();
-				revertDeleteMessage();
-			};
-		}
-
-		return { revert };
+			},
+		};
 	}
 
 	reportRead({
@@ -570,7 +589,7 @@ export class ConversationState {
 		} catch (error) {
 			console.error(error);
 			showErrorToast({
-				label: "Failed to mark conversation as read",
+				label: t("chat.conversations.errors.markReadFailed"),
 				error,
 			});
 		}
@@ -585,8 +604,8 @@ export class ConversationState {
 	}): Promise<void> {
 		const msg = this.messages.find((m) => m.messageId === messageId);
 		if (!msg) return;
-		const optimistic = { reactionType, profileId: this.ourProfileId };
-		msg.reactions.push(optimistic);
+		msg.reactions.push({ reactionType, profileId: this.ourProfileId });
+		const optimistic = msg.reactions.at(-1);
 		this.#syncCache();
 		try {
 			await reactToMessage({
@@ -595,15 +614,15 @@ export class ConversationState {
 				reactionType,
 			});
 		} catch (err) {
-			const idx = msg.reactions.findIndex((r) => r === optimistic);
-			if (idx !== -1) msg.reactions.splice(idx, 1);
+			msg.reactions = msg.reactions.filter((r) => r !== optimistic);
 			if (!this.#destroyed) this.#syncCache();
 			throw err;
 		}
 	}
 
 	markMessageAsUnsent(messageId: string) {
-		const isLatest = this.messages.at(0)?.messageId === messageId;
+		const previewed =
+			previewedMessage(this.messages)?.messageId === messageId;
 
 		const msg = this.messages.find((m) => m.messageId === messageId);
 		let revert: () => void = () => {};
@@ -617,13 +636,13 @@ export class ConversationState {
 			msg.type = "Unsent";
 			msg.body = null;
 			this.#syncCache();
-			if (isLatest) this.#updatePreview(msg);
+			if (previewed) this.#updatePreview(msg);
 			revert = () => {
 				msg.unsent = original.unsent;
 				msg.type = original.type;
 				msg.body = original.body;
 				this.#syncCache();
-				if (isLatest) this.#updatePreview(msg);
+				if (previewed) this.#updatePreview(msg);
 			};
 		}
 		return { revert };

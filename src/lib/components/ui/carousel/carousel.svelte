@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { cn, type WithElementRef } from "$lib/util/utils.js";
+	import { t } from "#lib/i18n/index.ts";
+	import { cn, type WithElementRef } from "#lib/util/utils.ts";
 	import {
 		type CarouselAPI,
 		type CarouselProps,
@@ -87,7 +88,7 @@
 	data-slot="carousel"
 	class={cn("relative", className)}
 	role="region"
-	aria-roledescription="carousel"
+	aria-roledescription={t("common.carousel.a11y.carouselRole")}
 	{...restProps}
 >
 	{@render children?.()}

@@ -2,7 +2,7 @@
 	import { ContextMenu as ContextMenuPrimitive } from "bits-ui";
 	import CheckIcon from "phosphor-svelte/lib/CheckIcon";
 
-	import { cn, type WithoutChild } from "$lib/util/utils.js";
+	import { cn, type WithoutChild } from "#lib/util/utils.ts";
 
 	let {
 		ref = $bindable(null),
@@ -20,7 +20,7 @@
 	data-slot="context-menu-radio-item"
 	data-inset={inset}
 	class={cn(
-		"relative flex cursor-default items-center gap-2.5 rounded-2xl py-2 pr-8 pl-3 text-sm font-medium outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-9.5 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+		"relative flex cursor-default items-center gap-[calc(var(--icon-unit)*2.5)] rounded-lg py-2 pr-8 pl-3 text-sm font-medium outline-hidden select-none focus:bg-accent focus:text-accent-foreground data-inset:pl-9.5 data-disabled:pointer-events-none data-disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
 		className,
 	)}
 	{...restProps}

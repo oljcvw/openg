@@ -46,13 +46,45 @@ export function gridWindow({
 			Math.ceil((offsetPx + viewportPx + overscanPx) / rowStride),
 		),
 	);
+	const surplusGapPx = firstRow === lastRow ? gapPx : 0;
+	const hasRowsBelow = lastRow < rows;
 
 	return {
 		startIndex: firstRow * columns,
 		endIndex: Math.min(count, lastRow * columns),
-		paddingTopPx: firstRow * rowStride,
-		paddingBottomPx: (rows - lastRow) * rowStride,
+		paddingTopPx: firstRow * rowStride - (hasRowsBelow ? 0 : surplusGapPx),
+		paddingBottomPx:
+			(rows - lastRow) * rowStride - (hasRowsBelow ? surplusGapPx : 0),
 		hasRowsAbove: firstRow > 0,
-		hasRowsBelow: lastRow < rows,
+		hasRowsBelow,
 	};
+}
+
+export function revealRowScrollTop({
+	savedTop,
+	rowTopPx,
+	rowHeightPx,
+	viewportPx,
+	insetTopPx,
+	insetBottomPx,
+	maxScrollTop,
+}: {
+	savedTop: number;
+	rowTopPx: number;
+	rowHeightPx: number;
+	viewportPx: number;
+	insetTopPx: number;
+	insetBottomPx: number;
+	maxScrollTop: number;
+}): number {
+	const bandTopPx = savedTop + insetTopPx;
+	const bandBottomPx = savedTop + viewportPx - insetBottomPx;
+	if (rowTopPx >= bandTopPx && rowTopPx + rowHeightPx <= bandBottomPx) {
+		return savedTop;
+	}
+
+	const bandHeightPx = viewportPx - insetTopPx - insetBottomPx;
+	const centeredTop =
+		rowTopPx + rowHeightPx / 2 - insetTopPx - bandHeightPx / 2;
+	return Math.max(0, Math.min(centeredTop, maxScrollTop));
 }

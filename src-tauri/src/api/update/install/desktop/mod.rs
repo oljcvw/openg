@@ -1,4 +1,4 @@
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+#[cfg(target_os = "linux")]
 mod binary;
 #[cfg(target_os = "macos")]
 mod bundle;
@@ -12,46 +12,65 @@ use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, Manager};
 
+use super::super::baseline::Baseline;
+use super::super::component::Component;
 use super::super::error::UpdateError;
-use super::{Capability, Outcome, Unsupported};
+use super::{Outcome, Unsupported};
+#[cfg(target_os = "macos")]
+pub use location::enforce_home;
 
 const INSTALLED_MARKER: &str = "update-installed";
 
-fn target() -> String {
-	format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+pub fn probe_package(_app: &AppHandle, _package: &str) -> Baseline {
+	Baseline::Unreadable {
+		why: "addons exist only on Android".to_owned(),
+	}
 }
 
+#[cfg(target_os = "linux")]
 pub fn reason() -> Unsupported {
 	if let Some(runtime) = sandbox() {
 		return Unsupported::Sandboxed {
 			runtime: runtime.to_owned(),
 		};
 	}
-	Unsupported::NoReleaseArtifacts { target: target() }
+	match crate::appimage::path() {
+		Some(path) if crate::appimage::replaceable().is_none() => {
+			Unsupported::LocationNotWritable {
+				path: path.display().to_string(),
+			}
+		}
+		_ => Unsupported::no_release_artifacts(),
+	}
 }
 
-pub fn capability(_app: &AppHandle) -> Capability {
-	if sandbox().is_some() {
-		return Capability::Unsupported(reason());
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub fn reason() -> Unsupported {
+	Unsupported::no_release_artifacts()
+}
+
+pub fn verdict(
+	_app: &AppHandle,
+	_component: &Component,
+) -> Result<bool, Unsupported> {
+	if !installable() {
+		return Err(reason());
 	}
-	match super::release_asset_suffix().filter(|_| installable()) {
-		Some(payload_suffix) => Capability::Supported {
-			payload_suffix,
-			can_install_now: true,
-		},
-		None => Capability::Unsupported(reason()),
-	}
+	Ok(true)
 }
 
 pub async fn install(
 	app: &AppHandle,
 	payload: &Path,
+	#[cfg_attr(not(target_os = "windows"), allow(unused_variables))]
+	release_name: &str,
+	_package_name: &str,
 ) -> Result<(), UpdateError> {
 	#[cfg(target_os = "macos")]
 	bundle::install(payload)?;
 	#[cfg(target_os = "windows")]
-	installer::install(payload)?;
-	#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+	installer::install(payload, release_name)?;
+	#[cfg(target_os = "linux")]
 	binary::install(payload)?;
 
 	if let Ok(marker) = marker(app) {
@@ -69,11 +88,19 @@ pub async fn install(
 	{
 		Ok(())
 	}
-	#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-	app.restart()
+	#[cfg(target_os = "linux")]
+	if crate::appimage::path().is_some() {
+		binary::relaunch_after_exit();
+		app.exit(0);
+		Ok(())
+	} else {
+		app.restart()
+	}
 }
 
-pub fn hold_process<R: tauri::Runtime>(_app: &AppHandle<R>, _active: bool) {}
+pub fn install_pending(_app: &AppHandle) -> bool {
+	false
+}
 
 pub fn watch_install(
 	_app: &AppHandle,
@@ -86,16 +113,6 @@ pub fn open_install_permission_settings(
 	_app: &AppHandle,
 ) -> Result<(), UpdateError> {
 	Err(UpdateError::Unsupported(reason()))
-}
-
-pub fn sweep_replaced() {
-	#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-	binary::sweep_replaced();
-}
-
-pub fn enforce_home() {
-	#[cfg(target_os = "macos")]
-	location::enforce();
 }
 
 pub fn take_outcome(app: &AppHandle) -> Option<Outcome> {
@@ -113,6 +130,7 @@ pub fn take_outcome(app: &AppHandle) -> Option<Outcome> {
 fn outcome_of(replaced: &str, current: &str) -> Outcome {
 	let succeeded = replaced != current;
 	Outcome {
+		package_name: None,
 		succeeded,
 		canceled: false,
 		code: None,
@@ -121,17 +139,25 @@ fn outcome_of(replaced: &str, current: &str) -> Outcome {
 	}
 }
 
+#[cfg(target_os = "linux")]
 fn installable() -> bool {
-	match std::env::consts::OS {
-		"windows" => true,
-		"macos" => std::env::current_exe()
-			.ok()
-			.and_then(|exe| enclosing_bundle(&exe))
-			.is_some(),
-		_ => false,
-	}
+	sandbox().is_none() && crate::appimage::replaceable().is_some()
 }
 
+#[cfg(target_os = "macos")]
+fn installable() -> bool {
+	std::env::current_exe()
+		.ok()
+		.and_then(|exe| enclosing_bundle(&exe))
+		.is_some()
+}
+
+#[cfg(target_os = "windows")]
+fn installable() -> bool {
+	true
+}
+
+#[cfg(any(target_os = "macos", test))]
 pub fn enclosing_bundle(exe: &Path) -> Option<PathBuf> {
 	exe.ancestors()
 		.find(|dir| dir.extension().is_some_and(|kind| kind == "app"))
@@ -147,10 +173,8 @@ fn marker(app: &AppHandle) -> Result<PathBuf, UpdateError> {
 	Ok(dir.join(INSTALLED_MARKER))
 }
 
+#[cfg(target_os = "linux")]
 fn sandbox() -> Option<&'static str> {
-	if !cfg!(target_os = "linux") {
-		return None;
-	}
 	if std::env::var_os("FLATPAK_ID").is_some() {
 		return Some("Flatpak");
 	}
@@ -189,7 +213,9 @@ mod tests {
 			return;
 		}
 		assert!(
-			suffix.ends_with(".exe") || suffix.ends_with(".zip"),
+			suffix.ends_with(".exe")
+				|| suffix.ends_with(".zip")
+				|| suffix.ends_with(".AppImage"),
 			"{suffix} cannot be applied by any desktop installer"
 		);
 	}

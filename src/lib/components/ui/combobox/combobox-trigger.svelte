@@ -2,7 +2,7 @@
 	import { Combobox as ComboboxPrimitive } from "bits-ui";
 	import CaretUpDownIcon from "phosphor-svelte/lib/CaretUpDownIcon";
 
-	import { cn } from "$lib/util/utils.js";
+	import { cn } from "#lib/util/utils.ts";
 
 	let {
 		ref = $bindable(null),
@@ -16,7 +16,7 @@
 	bind:ref
 	data-slot="combobox-trigger"
 	class={cn(
-		"absolute inset-y-0 right-0 grid w-9 place-items-center text-muted-foreground",
+		"absolute inset-y-0 right-0 grid w-9 place-items-center rounded-full text-muted-foreground",
 		className,
 	)}
 	{...restProps}

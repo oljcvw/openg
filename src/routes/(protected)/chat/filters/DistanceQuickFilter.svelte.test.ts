@@ -3,8 +3,8 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("$lib/app-data/preferences.svelte", () => ({
-	getPreferencesSnapshot: () => ({ units: "metric" }),
+vi.mock("#lib/app-data/preferences.svelte.ts", () => ({
+	preferencesSnapshot: () => ({ units: "metric" }),
 }));
 
 import DistanceQuickFilter from "./DistanceQuickFilter.svelte";
@@ -12,11 +12,11 @@ import DistanceQuickFilter from "./DistanceQuickFilter.svelte";
 const METRES_PER_KM = 1000;
 
 function filterSwitch(): HTMLElement {
-	return screen.getByRole("switch", { name: "Filter by distance" });
+	return screen.getByRole("switch", { name: "Filter by Distance" });
 }
 
 function distanceSlider(): HTMLElement {
-	return screen.getByRole("slider", { name: "Maximum distance" });
+	return screen.getByRole("slider", { name: "Maximum Distance" });
 }
 
 function button(name: string): HTMLElement {
@@ -105,6 +105,21 @@ describe("DistanceQuickFilter", () => {
 		await fireEvent.click(button("Apply"));
 
 		expect(onapply).toHaveBeenCalledExactlyOnceWith(10 * METRES_PER_KM);
+	});
+
+	it("keeps reset available at the default distance, where it changes nothing", async () => {
+		const { onapply } = await renderOpened({ distanceMetres: null });
+
+		expect(button("Reset")).toHaveProperty("disabled", false);
+
+		await fireEvent.click(button("Reset"));
+
+		expect(screen.getByText("Within 10 km")).toBeTruthy();
+		expect(filterSwitch().getAttribute("aria-checked")).toBe("false");
+
+		await fireEvent.click(button("Apply"));
+
+		expect(onapply).toHaveBeenCalledExactlyOnceWith(null);
 	});
 
 	it("keeps an in-progress edit when the stored distance changes underneath", async () => {

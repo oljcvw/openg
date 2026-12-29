@@ -1,16 +1,15 @@
 import z from "zod";
 
-import { errorUrnFromBody } from "$lib/api/error-urn";
-import { fetchRest } from "$lib/api/transport";
-import { demoEnabled, demoSentMessage } from "$lib/demo";
+import { errorUrnFromBody } from "#lib/api/error-urn.ts";
+import { fetchRest } from "#lib/api/transport.ts";
 import {
 	type ApiResponseMessage,
 	apiResponseMessageSchema,
-} from "$lib/model/messaging/messages";
-import { unixTimestampMsSchema } from "$lib/model/types";
-import { ws } from "$lib/ws.svelte";
-import type { Conversation } from "$lib/model/messaging/conversations";
-import type { OutboundMessage } from "$lib/model/messaging/messages";
+} from "#lib/model/messaging/messages.ts";
+import { unixTimestampMsSchema } from "#lib/model/types.ts";
+import { ws } from "#lib/ws.svelte.ts";
+import type { Conversation } from "#lib/model/messaging/conversations.ts";
+import type { MessageDraft } from "#lib/model/messaging/messages.ts";
 
 const conversationMessagesSchema = z.object({
 	lastReadTimestamp: unixTimestampMsSchema.nullable(),
@@ -54,7 +53,6 @@ export async function getConversationMessages({
 	) {
 		throw new ConversationUnavailableError(conversationId);
 	}
-	res.assertOk();
 	return res.jsonParsed(conversationMessagesSchema);
 }
 
@@ -74,28 +72,50 @@ export async function getSingleMessage({
 	return message;
 }
 
+export async function refreshMessagesById({
+	conversationId,
+	messageIds,
+}: {
+	conversationId: string;
+	messageIds: string[];
+}) {
+	return await fetchRest(
+		`/v4/chat/conversation/${conversationId}/message-by-id`,
+		{ method: "POST", body: { messageIds } },
+	).then((res) =>
+		res.jsonParsed(
+			z.object({ messages: z.array(apiResponseMessageSchema) }),
+		),
+	);
+}
+
 export async function sendMessage({
 	toUserId,
-	message,
+	message: outbound,
 	replyToMessageId,
+	ref = crypto.randomUUID(),
 }: {
 	toUserId: number;
-	message: OutboundMessage;
+	message: MessageDraft["outbound"];
 	replyToMessageId?: string;
+	ref?: string;
 }) {
+	const message =
+		typeof outbound === "function" ? await outbound() : outbound;
 	const body = {
 		type: message.type,
 		target: { type: "Direct", targetId: toUserId },
 		body: message.body,
+		ref,
 		...(replyToMessageId !== undefined ? { replyToMessageId } : {}),
 	};
 	// The HTTP endpoint 400s when `replyToMessageId` is set — it's only
 	// accepted by the websocket command variant of this same request.
-	if (replyToMessageId !== undefined) {
-		if (demoEnabled) return demoSentMessage(body);
+	if (replyToMessageId !== undefined || ws.status === "connected") {
 		return await ws.sendCommand({
 			type: "chat.v1.message.send",
 			payload: body,
+			refId: ref,
 			responseSchema: apiResponseMessageSchema,
 		});
 	}
@@ -117,7 +137,7 @@ export async function reactToMessage({
 	return await fetchRest("/v4/chat/message/reaction", {
 		method: "POST",
 		body: { conversationId, messageId, reactionType },
-	});
+	}).then((res) => res.assertOk());
 }
 
 export async function deleteMessageForMe({

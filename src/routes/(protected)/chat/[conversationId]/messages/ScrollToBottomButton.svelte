@@ -1,9 +1,12 @@
 <script lang="ts">
-	import { CaretDownIcon } from "phosphor-svelte";
+	import CaretDownIcon from "phosphor-svelte/lib/CaretDownIcon";
 
-	import ScrollJumpButton from "$lib/components/shared/ScrollJumpButton.svelte";
-	import { Badge } from "$lib/components/ui/badge";
+	import ScrollJumpButton from "#lib/components/shared/ScrollJumpButton.svelte";
+	import { Badge } from "#lib/components/ui/badge/index.ts";
+	import { formatInteger } from "#lib/i18n/format.ts";
+	import { t } from "#lib/i18n/index.ts";
 	import { getConversationState } from "../conversation-state.svelte";
+	import { newerThanSeen } from "./newer-than-seen";
 
 	let {
 		onclick,
@@ -12,25 +15,16 @@
 
 	const conversationState = $derived(getConversationState()());
 
-	// Counts only unseen messages on the newer side of the newest seen one:
-	// pagination appends older history that was never on screen, and history
-	// must not read as new.
 	const unreadCount = $derived.by(() => {
-		const messages = conversationState.messages;
-		const boundary = messages.findIndex((message) =>
-			seenMessageIds.has(message.messageId),
-		);
-		if (boundary === -1) return 0;
-		let count = 0;
-		for (const message of messages.slice(0, boundary)) {
-			if (message.senderId !== conversationState.ourProfileId) count++;
-		}
-		return count;
+		const { messages, ourProfileId } = conversationState;
+		return newerThanSeen({ messages, seenMessageIds }).filter(
+			({ senderId }) => senderId !== ourProfileId,
+		).length;
 	});
 </script>
 
 <ScrollJumpButton
-	label="Scroll to newest messages"
+	label={t("chat.messages.scrollToBottomButton.a11y.label")}
 	class="absolute right-3 bottom-[calc(var(--composer-height)+--spacing(3))] z-2"
 	{onclick}
 >
@@ -40,7 +34,7 @@
 			<Badge
 				class="pointer-events-none absolute -top-1.5 -right-1.5 min-w-5 px-count-badge"
 			>
-				{unreadCount}
+				{formatInteger(unreadCount)}
 			</Badge>
 		{/if}
 	{/snippet}

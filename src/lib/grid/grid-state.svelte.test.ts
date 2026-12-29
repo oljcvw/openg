@@ -2,56 +2,65 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
 	getGridMock,
+	getTagsMock,
 	patchCachedProfileMock,
 	reconcileHandlers,
 	showErrorToastMock,
 	resolveGeohashMock,
+	resolveLazyProfileMock,
 	setPreferencesMock,
 	storedPreferences,
 } = vi.hoisted(() => ({
 	getGridMock: vi.fn(),
+	getTagsMock: vi.fn(),
 	patchCachedProfileMock: vi.fn(),
-	reconcileHandlers: [] as (() => unknown)[],
+	reconcileHandlers: [] as ((cause?: string) => unknown)[],
 	resolveGeohashMock: vi.fn(),
+	resolveLazyProfileMock: vi.fn(),
 	setPreferencesMock: vi.fn(),
 	showErrorToastMock: vi.fn(),
-	storedPreferences: { geohash: null as string | null },
+	storedPreferences: {
+		geohash: null as string | null,
+		loaded: true,
+		stayOnline: true,
+	},
 }));
 
 vi.mock("./grid", () => ({
 	getGrid: getGridMock,
 	getCachedProfile: () => undefined,
 	patchCachedProfile: patchCachedProfileMock,
-	resolveLazyProfile: vi.fn(),
+	resolveLazyProfile: resolveLazyProfileMock,
 	setCachedProfile: vi.fn(),
 }));
-vi.mock("$lib/util/reconcile", () => ({
+vi.mock("#lib/api/users/tags.ts", () => ({ getTags: getTagsMock }));
+vi.mock("#lib/util/reconcile.ts", () => ({
 	reconciler: {
-		subscribe: (handler: () => unknown) => {
+		subscribe: (handler: (cause?: string) => unknown) => {
 			reconcileHandlers.push(handler);
 			return () => {};
 		},
 	},
 }));
-vi.mock("$lib/app-data/preferences.svelte", () => ({
+vi.mock("#lib/app-data/preferences.svelte.ts", () => ({
 	getPreferences: () => Promise.resolve({}),
-	getPreferencesSnapshot: () => storedPreferences,
+	preferencesLoaded: () => storedPreferences.loaded,
+	preferencesSnapshot: () => storedPreferences,
 	setPreferences: setPreferencesMock,
 }));
-vi.mock("$lib/api/error-toast", () => ({ showErrorToast: showErrorToastMock }));
-vi.mock("$lib/location/auto-location", () => ({
+vi.mock("#lib/api/error-toast.ts", () => ({
+	showErrorToast: showErrorToastMock,
+}));
+vi.mock("#lib/location/auto-location.ts", () => ({
 	autoLocation: { resolveGeohash: resolveGeohashMock },
 	BACKGROUND_FIX_MAX_AGE_MS: 6 * 60 * 1000,
 }));
 
-import { clearAccountCaches } from "$lib/api/account-caches";
-import {
-	markProfileUnviewable,
-	markProfileViewable,
-} from "$lib/api/users/profile-viewability";
-import { mergeProfileEditIntoCaches } from "$lib/api/users/profiles";
-import type { GridProfile } from "./grid";
+import { clearAccountCaches } from "#lib/api/account-caches.ts";
+import { mergeProfileEditIntoCaches } from "#lib/api/users/profiles.ts";
+import { defaultFilters } from "#lib/model/browse/grid/filters.ts";
 import { gridState } from "./grid-state.svelte";
+import { rendered } from "./grid-test-helpers";
 
 const page = (
 	ids: number[],
@@ -82,6 +91,35 @@ beforeEach(async () => {
 	getGridMock.mockResolvedValue(page([2]));
 });
 
+describe("grid tag keys", () => {
+	it("sends tag keys for tag texts saved by an older version", async () => {
+		getTagsMock.mockResolvedValue([
+			{
+				language: "en",
+				categoryCollection: [
+					{
+						text: "Fitness",
+						possessiveText: null,
+						tags: [{ tagId: 1, key: "gym", text: "Working Out" }],
+					},
+				],
+			},
+		]);
+		gridState.filters.value = {
+			...defaultFilters,
+			tagsEnabled: true,
+			tags: ["Working Out"],
+		};
+
+		gridState.retry();
+		await settle();
+
+		expect(getGridMock).toHaveBeenCalledWith(
+			expect.objectContaining({ tags: ["gym"] }),
+		);
+	});
+});
+
 describe("grid reconciliation", () => {
 	it("subscribes to the reconciler", () => {
 		expect(reconcileHandlers).toHaveLength(1);
@@ -101,6 +139,18 @@ describe("grid reconciliation", () => {
 		expect(gridState.loading).toBe(false);
 	});
 
+	it("keeps the grid without a toast when a reconcile fails", async () => {
+		showErrorToastMock.mockClear();
+		getGridMock.mockRejectedValueOnce(new Error("offline"));
+
+		await reconcileHandlers[0]?.();
+
+		expect(getGridMock).toHaveBeenCalledOnce();
+		expect(showErrorToastMock).not.toHaveBeenCalled();
+		expect(gridState.error).toBeNull();
+		expect(gridState.items.map((item) => item.id)).toEqual([1]);
+	});
+
 	it("does nothing until a location has been loaded", async () => {
 		gridState.reset();
 
@@ -110,57 +160,8 @@ describe("grid reconciliation", () => {
 	});
 });
 
-describe("grid blocking", () => {
-	it("removes a tile whose profile became unviewable", () => {
-		gridState.items = [
-			{ type: "lazy", id: 1, unread: 0, isVisiting: false },
-			{ type: "lazy", id: 2, unread: 0, isVisiting: false },
-		];
-
-		markProfileUnviewable(1);
-
-		expect(gridState.items.map((item) => item.id)).toEqual([2]);
-	});
-
-	it("refetches the grid when a profile is unblocked", async () => {
-		gridState.items = [
-			{ type: "lazy", id: 1, unread: 0, isVisiting: false },
-		];
-
-		markProfileViewable(1);
-		await settle();
-
-		expect(gridState.items.map((item) => item.id)).toEqual([2]);
-	});
-
-	it("leaves the grid alone for a profile it does not hold", () => {
-		gridState.items = [
-			{ type: "lazy", id: 1, unread: 0, isVisiting: false },
-		];
-
-		markProfileUnviewable(3);
-
-		expect(gridState.items.map((item) => item.id)).toEqual([1]);
-	});
-});
-
 describe("grid favorites", () => {
 	const PROFILE_ID = 100001;
-
-	function rendered(isFavorite: boolean): GridProfile {
-		return {
-			type: "rendered",
-			id: PROFILE_ID,
-			displayName: "Ada",
-			distance: 100,
-			profilePhotosHashes: ["a"],
-			unread: 0,
-			onlineUntil: null,
-			isFavorite,
-			isVisiting: false,
-			hasChattedInLast24Hrs: false,
-		};
-	}
 
 	function edit(isFavorite: boolean, profileId = PROFILE_ID) {
 		mergeProfileEditIntoCaches({
@@ -174,7 +175,7 @@ describe("grid favorites", () => {
 	});
 
 	it("follows a favorite added and removed elsewhere, list and cache", () => {
-		gridState.items = [rendered(false)];
+		gridState.items = [rendered({ id: PROFILE_ID })];
 
 		edit(true);
 
@@ -194,7 +195,7 @@ describe("grid favorites", () => {
 	});
 
 	it("ignores an edit that carries no favorite", () => {
-		gridState.items = [rendered(false)];
+		gridState.items = [rendered({ id: PROFILE_ID })];
 
 		mergeProfileEditIntoCaches({
 			cacheProfileId: PROFILE_ID,
@@ -219,6 +220,105 @@ describe("grid favorites", () => {
 			isVisiting: false,
 		});
 		expect(patchCachedProfileMock).toHaveBeenCalledOnce();
+	});
+});
+
+describe("shared profile order", () => {
+	it("dedupes the items into the order the grid renders", () => {
+		gridState.items = [
+			{ type: "lazy", id: 1, unread: 0, isVisiting: false },
+			rendered({ id: 2 }),
+			rendered({ id: 1 }),
+			rendered({ id: 2 }),
+		];
+
+		expect(gridState.profiles).toEqual([
+			rendered({ id: 1 }),
+			rendered({ id: 2 }),
+		]);
+		expect(gridState.indexInProfiles(1)).toBe(0);
+		expect(gridState.indexInProfiles(2)).toBe(1);
+		expect(gridState.profileById(1)).toEqual(rendered({ id: 1 }));
+	});
+
+	it("answers -1 and null for a profile it does not list", () => {
+		gridState.items = [rendered({ id: 1 })];
+
+		expect(gridState.indexInProfiles(3)).toBe(-1);
+		expect(gridState.profileById(3)).toBeNull();
+	});
+
+	it("removes every copy of a repeated profile", () => {
+		gridState.items = [
+			{ type: "lazy", id: 1, unread: 0, isVisiting: false },
+			rendered({ id: 2 }),
+			rendered({ id: 1 }),
+		];
+
+		gridState.removeProfile(1);
+
+		expect(gridState.profiles).toEqual([rendered({ id: 2 })]);
+		expect(gridState.indexInProfiles(1)).toBe(-1);
+	});
+
+	it("favorites the copy of a repeated profile that the order shows", () => {
+		gridState.items = [
+			{ type: "lazy", id: 1, unread: 0, isVisiting: false },
+			rendered({ id: 2 }),
+			rendered({ id: 1 }),
+		];
+
+		gridState.setFavorite({ profileId: 1, isFavorite: true });
+
+		expect(gridState.profileById(1)).toEqual(
+			rendered({ id: 1, isFavorite: true }),
+		);
+		expect(
+			gridState.profileById(2),
+			"favoriting one profile must not star its neighbors",
+		).toEqual(rendered({ id: 2 }));
+	});
+
+	it("drops every copy of a repeated profile that cannot be resolved", async () => {
+		resolveLazyProfileMock.mockResolvedValueOnce(null);
+		gridState.items = [
+			{ type: "lazy", id: 1, unread: 0, isVisiting: false },
+			rendered({ id: 2 }),
+			{ type: "lazy", id: 1, unread: 0, isVisiting: false },
+		];
+
+		await gridState.resolveProfile(1);
+
+		expect(gridState.profiles).toEqual([rendered({ id: 2 })]);
+	});
+});
+
+describe("reveal on return", () => {
+	it("hands the revealed profile out once", () => {
+		gridState.revealProfileId = 1;
+
+		expect(gridState.consumeReveal()).toBe(1);
+		expect(gridState.consumeReveal()).toBeNull();
+		expect(gridState.revealProfileId).toBeNull();
+	});
+
+	it("forgets the revealed profile when the grid is retried", async () => {
+		gridState.revealProfileId = 1;
+
+		gridState.retry();
+		await settle();
+
+		expect(gridState.consumeReveal()).toBeNull();
+	});
+
+	it("forgets the revealed profile and the keyboard stop when the grid is reset", () => {
+		gridState.revealProfileId = 1;
+		gridState.keyboardStop = 1;
+
+		gridState.reset();
+
+		expect(gridState.consumeReveal()).toBeNull();
+		expect(gridState.keyboardStop).toBeNull();
 	});
 });
 
@@ -403,7 +503,7 @@ describe("fetch races", () => {
 
 		const slowPage = deferred<{ items: unknown[]; nextPage: null }>();
 		getGridMock.mockReturnValueOnce(slowPage.promise);
-		const paged = gridState.loadMore();
+		const paged = gridState.paging.run();
 
 		getGridMock.mockResolvedValueOnce(page([2]));
 		slowFix.resolve(NEXT);
@@ -423,6 +523,21 @@ describe("fetch races", () => {
 		await gridState.refresh();
 		expect(showErrorToastMock).toHaveBeenCalledTimes(1);
 	});
+
+	it("remembers that its latest refresh failed, heartbeat or pull, until the next one lands", async () => {
+		expect(gridState.refreshFailed).toBe(false);
+
+		getGridMock.mockRejectedValueOnce(new Error("offline"));
+		await gridState.refresh({ background: true });
+		expect(gridState.refreshFailed).toBe(true);
+
+		getGridMock.mockRejectedValueOnce(new Error("offline"));
+		await gridState.refresh();
+		expect(gridState.refreshFailed).toBe(true);
+
+		await gridState.refresh();
+		expect(gridState.refreshFailed).toBe(false);
+	});
 });
 
 describe("loaded pages", () => {
@@ -433,9 +548,9 @@ describe("loaded pages", () => {
 		gridState.retry();
 		await settle();
 		getGridMock.mockResolvedValueOnce(page([4, 5, 6], { nextPage: 2 }));
-		await gridState.loadMore();
+		await gridState.paging.run();
 		getGridMock.mockResolvedValueOnce(page([7, 8, 9], { nextPage: 3 }));
-		await gridState.loadMore();
+		await gridState.paging.run();
 		getGridMock.mockReset();
 	});
 
@@ -473,6 +588,49 @@ describe("loaded pages", () => {
 		]);
 	});
 
+	it("keeps the shared order in step with a re-head", async () => {
+		getGridMock.mockResolvedValue(page([3, 10, 7], { nextPage: 1 }));
+
+		await gridState.refresh({ background: true });
+
+		expect(gridState.profiles.map((profile) => profile.id)).toEqual([
+			3, 10, 7, 4, 5, 6, 8, 9,
+		]);
+		expect(gridState.indexInProfiles(10)).toBe(1);
+		expect(gridState.indexInProfiles(8)).toBe(6);
+		expect(gridState.indexInProfiles(1)).toBe(-1);
+		expect(gridState.profileById(1)).toBeNull();
+	});
+
+	it("keeps the revealed profile through a background re-head", async () => {
+		gridState.revealProfileId = 8;
+		getGridMock.mockResolvedValue(page([3, 10, 7], { nextPage: 1 }));
+
+		await gridState.refresh({ background: true });
+
+		expect(gridState.consumeReveal()).toBe(8);
+	});
+
+	it("keeps the shared order in step with a removed profile", () => {
+		gridState.removeProfile(5);
+
+		expect(gridState.profiles.map((profile) => profile.id)).toEqual([
+			1, 2, 3, 4, 6, 7, 8, 9,
+		]);
+		expect(gridState.indexInProfiles(5)).toBe(-1);
+		expect(gridState.indexInProfiles(6)).toBe(4);
+	});
+
+	it("keeps the shared order in step with an appended page", async () => {
+		getGridMock.mockResolvedValue(page([10, 11], { nextPage: 4 }));
+
+		await gridState.paging.run();
+
+		expect(gridState.profiles).toHaveLength(11);
+		expect(gridState.indexInProfiles(11)).toBe(10);
+		expect(gridState.profileById(11)).toEqual({ id: 11, type: "lazy" });
+	});
+
 	it("starts the grid over for a pull-to-refresh", async () => {
 		getGridMock.mockResolvedValue(page([1, 2, 3], { nextPage: 1 }));
 
@@ -487,6 +645,19 @@ describe("loaded pages", () => {
 		gridState.viewActive = true;
 		getGridMock.mockResolvedValue(page([10, 11], { nextPage: 1 }));
 
+		await gridState.refresh({ background: true });
+
+		expect(gridState.items.map((item) => item.id)).toEqual([10, 11]);
+		expect(gridState.nextPage).toBe(1);
+	});
+
+	it("starts the grid over at a new place reached by a beat that failed", async () => {
+		resolveGeohashMock.mockResolvedValue(NEXT);
+		gridState.viewActive = true;
+		getGridMock.mockRejectedValueOnce(new Error("offline"));
+		await gridState.refresh({ background: true });
+
+		getGridMock.mockResolvedValue(page([10, 11], { nextPage: 1 }));
 		await gridState.refresh({ background: true });
 
 		expect(gridState.items.map((item) => item.id)).toEqual([10, 11]);
@@ -510,7 +681,7 @@ describe("loaded pages", () => {
 		await gridState.refresh({ background: true });
 
 		getGridMock.mockResolvedValue(page([]));
-		await gridState.loadMore();
+		await gridState.paging.run();
 
 		expect(getGridMock).toHaveBeenLastCalledWith(
 			expect.objectContaining({ pageNumber: 3 }),
@@ -526,7 +697,7 @@ describe("loaded pages", () => {
 		await gridState.refresh({ background: true });
 
 		getGridMock.mockResolvedValue(page([8, 10, 2, 11], { nextPage: 4 }));
-		await gridState.loadMore();
+		await gridState.paging.run();
 
 		expect(gridState.items.map((item) => item.id)).toEqual([
 			1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,

@@ -14,7 +14,9 @@ import {
 	type SocialNetworks,
 	Tribe,
 	type TribeId,
-} from "$lib/model/users/profiles";
+	Vaccine,
+	type VaccineId,
+} from "#lib/model/users/profiles.ts";
 import {
 	chance,
 	hashString,
@@ -22,9 +24,10 @@ import {
 	pick,
 	type Rng,
 	subset,
-} from "$lib/util/random";
+} from "#lib/util/random.ts";
 import { DAY, demoMeProfileId, HOUR, MINUTE, NOW } from "../config";
 import { registerPhoto } from "./avatars";
+import { neutralText } from "./neutral";
 
 export type DemoSeed = {
 	id: number;
@@ -35,11 +38,13 @@ export type DemoSeed = {
 	photos: number;
 	bio: string | null;
 	tribes: TribeId[];
+	tribesImInto: TribeId[] | null;
 	lookingFor: LookingForId[];
 	body: BodyTypeId | null;
 	ethnicity: EthnicityId | null;
 	relationship: RelationshipStatusId | null;
 	hiv: HivStatusId | null;
+	vaccines: VaccineId[];
 	heightCm: number | null;
 	weightG: number | null;
 	distanceM: number | null;
@@ -47,6 +52,7 @@ export type DemoSeed = {
 	favorite: boolean;
 	unread: number;
 	instagram: string | null;
+	blockable: boolean;
 };
 
 const FIRST_NAMES = [
@@ -230,7 +236,7 @@ const featuredOverrides = new Map<number, Partial<DemoSeed>>([
 			name: "James",
 			photos: 3,
 			bio: LOREM,
-			distanceM: 1,
+			distanceM: 100,
 			favorite: true,
 			unread: 2,
 		},
@@ -244,6 +250,8 @@ const featuredOverrides = new Map<number, Partial<DemoSeed>>([
 			bio: "",
 			distanceM: 2,
 			tribes: [Tribe.Bear, Tribe.Daddy],
+			tribesImInto: [Tribe.Otter, Tribe.Jock],
+			vaccines: [Vaccine.COVID19, Vaccine.Monkeypox],
 		},
 	],
 	[
@@ -274,7 +282,7 @@ const featuredOverrides = new Map<number, Partial<DemoSeed>>([
 			name: "theo 🌊",
 			photos: 1,
 			bio: "👀 just here to chat",
-			distanceM: 6,
+			distanceM: 650,
 			unread: 5,
 		},
 	],
@@ -297,11 +305,21 @@ const featuredOverrides = new Map<number, Partial<DemoSeed>>([
 			age: 52,
 			photos: 3,
 			bio: LOREM_LONG,
-			distanceM: 9,
+			distanceM: 9_300,
 			unread: 1,
 		},
 	],
-	[100010, { name: null, age: 40, photos: 0, bio: null, distanceM: 10 }],
+	[
+		100010,
+		{
+			name: null,
+			age: 40,
+			photos: 0,
+			bio: null,
+			distanceM: 10,
+			blockable: false,
+		},
+	],
 	[100011, { name: "Lucas90", photos: 2, bio: LONG_WORD_2, distanceM: 11 }],
 	[100012, { name: "😎🔥💯", age: 29, photos: 1, bio: "", distanceM: 12 }],
 	[
@@ -310,7 +328,7 @@ const featuredOverrides = new Map<number, Partial<DemoSeed>>([
 			name: "Alexander",
 			photos: 5,
 			bio: LOREM,
-			distanceM: 13,
+			distanceM: 130,
 			favorite: true,
 		},
 	],
@@ -326,8 +344,8 @@ const featuredOverrides = new Map<number, Partial<DemoSeed>>([
 	],
 	[100015, { name: "Leo", age: 21, photos: 0, bio: "🍆🍑💦", distanceM: 15 }],
 	[100016, { name: "liam", photos: 3, bio: LOREM, distanceM: 16 }],
-	[100250, { favorite: false }],
-	[100777, { favorite: false }],
+	[100250, { distanceM: 24_100, favorite: false }],
+	[100777, { distanceM: 5_600, favorite: false }],
 ]);
 
 export function distanceForId(id: number): number {
@@ -350,26 +368,39 @@ export const meSeed: DemoSeed = {
 	photos: 2,
 	bio: "Lorem ipsum — this is you.",
 	tribes: [Tribe.Geek],
+	tribesImInto: null,
 	lookingFor: [LookingFor.Chat, LookingFor.Friends],
 	body: BodyType.Average,
 	ethnicity: null,
 	relationship: RelationshipStatus.Single,
 	hiv: HivStatus.NegativeOnPrep,
+	vaccines: [],
 	heightCm: 178,
 	weightG: 75_000,
 	distanceM: null,
 	online: true,
 	favorite: false,
 	unread: 0,
-	instagram: "demo.user",
+	instagram: "demo-user",
+	blockable: true,
 };
 
 const seedCache = new Map<number, DemoSeed>();
 
+function neutralSeed(seed: DemoSeed): DemoSeed {
+	if (!__SCREENSHOTS__) return seed;
+	const { name, bio } = seed;
+	return {
+		...seed,
+		name: name && neutralText(name),
+		bio: bio && neutralText(bio),
+	};
+}
+
 export function profileSeed(id: number): DemoSeed {
 	const cached = seedCache.get(id);
 	if (cached) return cached;
-	const seed = id === demoMeProfileId ? meSeed : buildSeed(id);
+	const seed = neutralSeed(id === demoMeProfileId ? meSeed : buildSeed(id));
 	seedCache.set(id, seed);
 	return seed;
 }
@@ -386,6 +417,7 @@ function buildSeed(id: number): DemoSeed {
 		photos: generatedPhotoCount(rng),
 		bio: generatedBio(rng),
 		tribes: subset({ rng, items: TRIBES, max: 3 }),
+		tribesImInto: null,
 		lookingFor: subset({ rng, items: LOOKING_FOR, max: 3 }),
 		body: chance({ rng, probability: 0.7 })
 			? pick({ rng, items: BODIES })
@@ -399,6 +431,7 @@ function buildSeed(id: number): DemoSeed {
 		hiv: chance({ rng, probability: 0.45 })
 			? pick({ rng, items: HIV })
 			: null,
+		vaccines: [],
 		heightCm: chance({ rng, probability: 0.6 })
 			? 160 + Math.floor(rng() * 40)
 			: null,
@@ -410,8 +443,9 @@ function buildSeed(id: number): DemoSeed {
 		favorite: chance({ rng, probability: 0.12 }),
 		unread: 0,
 		instagram: chance({ rng, probability: 0.25 })
-			? `${pick({ rng, items: FIRST_NAMES }).toLowerCase()}_${id % 1000}`
+			? `${pick({ rng, items: FIRST_NAMES }).toLowerCase()}-${id % 1000}`
 			: null,
+		blockable: true,
 	};
 	base.unread =
 		base.favorite && chance({ rng, probability: 0.5 })

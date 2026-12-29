@@ -9,6 +9,7 @@ targets = [
 	"aarch64-unknown-linux-gnu",
 	"aarch64-apple-darwin",
 	"x86_64-apple-darwin",
+	"aarch64-apple-ios",
 	"x86_64-pc-windows-msvc",
 	"aarch64-pc-windows-msvc",
 ]
@@ -17,9 +18,7 @@ targets = [
 yanked = "deny"
 # Unmaintained transitive crates are upstream's to replace, not ours.
 unmaintained = "workspace"
-ignore = [
-	{ id = "RUSTSEC-2026-0258", reason = "h2 0.3, via hyper 0.14 <- tonic <- devtools-core <- tauri-plugin-devtools, which is behind the optional `devtools` feature that only the dev scripts enable: `cargo tree -i h2@0.3.27` finds nothing without it. Reached only by this graph being audited with all-features. Re-check when tauri-plugin-devtools bumps tonic, and drop this line if the plugin ever goes." },
-]
+ignore = []
 
 [licenses]
 allow = [
@@ -44,6 +43,7 @@ allow = [
 # Upstream duplicates (six windows-sys, four rand) are not ours to collapse.
 multiple-versions = "warn"
 wildcards = "deny"
+allow-wildcard-paths = true
 
 [sources]
 unknown-registry = "deny"

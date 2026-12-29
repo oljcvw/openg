@@ -3,12 +3,12 @@ import type z from "zod";
 import type {
 	cascadeV4ResponseFullProfileV1Schema,
 	cascadeV4ResponsePartialProfileV1Schema,
-} from "$lib/model/browse/grid/cascade/response/v4";
+} from "#lib/model/browse/grid/cascade/response/v4.ts";
 import type {
 	Profile,
 	profileRightNowSchema,
 	profileShortSchema,
-} from "$lib/model/users/profiles";
+} from "#lib/model/users/profiles.ts";
 import {
 	DAY,
 	DEMO_ID_START,
@@ -18,6 +18,8 @@ import {
 	MINUTE,
 	NOW,
 } from "../config";
+import { num } from "../routing";
+import { sceneProfile } from "../screenshot-scene";
 import { demoProfileResolves } from "./blocks";
 import { demoFavoriteOf } from "./favorites";
 import {
@@ -30,15 +32,14 @@ import {
 	profileSeed,
 	socialNetworksOf,
 } from "./profiles";
-
-export function num(value: string | null): number | undefined {
-	if (value === null) return undefined;
-	const n = Number(value);
-	return Number.isFinite(n) ? n : undefined;
-}
+import { demoRightNowStatusOf } from "./right-now";
 
 export type DemoShortProfile = z.infer<typeof profileShortSchema> &
 	z.infer<typeof profileRightNowSchema>;
+
+function isNewId(id: number): boolean {
+	return id % 5 === 0;
+}
 
 export function buildShortProfile(seed: DemoSeed): DemoShortProfile {
 	const photos = photosOf(seed.id);
@@ -51,14 +52,14 @@ export function buildShortProfile(seed: DemoSeed): DemoShortProfile {
 		isFavorite: demoFavoriteOf({ profileId: seed.id, seed: seed.favorite }),
 		lastViewed: null,
 		seen: lastOnlineOf(seed),
-		rightNow: "NOT_ACTIVE",
+		rightNow: demoRightNowStatusOf(seed.id),
 		sexualPosition: seed.position,
 		age: seed.age,
 		showAge: seed.showAge,
 		showDistance: seed.distanceM !== null,
 		approximateDistance: seed.distanceM !== null && seed.distanceM > 1000,
 		lastChatTimestamp: seed.unread > 0 ? NOW - 30 * MINUTE : null,
-		isNew: seed.id % 5 === 0,
+		isNew: isNewId(seed.id),
 		lastUpdatedTime: NOW - ((seed.id % 6) + 1) * DAY,
 		medias: mediasOf(seed),
 		rightNowText: null,
@@ -73,12 +74,12 @@ export function buildFullProfile(seed: DemoSeed): Profile {
 	return {
 		...buildShortProfile(seed),
 		meetAt: [],
-		vaccines: [],
+		vaccines: seed.vaccines,
 		genders: null,
 		pronouns: null,
 		nsfw: null,
 		verifiedInstagramId: seed.instagram,
-		isBlockable: true,
+		isBlockable: seed.blockable,
 		showTribes: true,
 		showPosition: seed.position !== null,
 		aboutMe: seed.bio,
@@ -107,8 +108,9 @@ export function buildFullProfile(seed: DemoSeed): Profile {
 		isVisiting: false,
 		travelPlans: [],
 		isInAList: demoFavoriteOf({ profileId: seed.id, seed: seed.favorite }),
-		tribesImInto: null,
+		tribesImInto: seed.tribesImInto,
 		showVipBadge: false,
+		profileType: "FULL",
 		rightNowShareLocation: null,
 		rightNowMedias: [],
 	};
@@ -147,6 +149,7 @@ export function buildMaskedProfile(seed: DemoSeed): Profile {
 		isNew: false,
 		tapped: false,
 		grindrTribes: [],
+		tribesImInto: null,
 		lookingFor: [],
 		medias: [],
 		hashtags: [],
@@ -165,15 +168,20 @@ type CascadePartialItem = z.infer<
 
 function cascadeProfileData(seed: DemoSeed) {
 	const photos = photosOf(seed.id);
+	const {
+		onlineUntil = onlineUntilOf(seed),
+		unreadCount = seed.unread,
+		isVisiting = false,
+	} = __SCREENSHOTS__ ? sceneProfile(seed.id) : {};
 	return {
 		profileId: seed.id,
-		onlineUntil: onlineUntilOf(seed),
+		onlineUntil,
 		displayName: seed.name,
 		distanceMeters: seed.distanceM ?? undefined,
 		lastOnline: lastOnlineOf(seed),
-		rightNow: "NOT_ACTIVE",
-		unreadCount: seed.unread,
-		isVisiting: false,
+		rightNow: demoRightNowStatusOf(seed.id),
+		unreadCount,
+		isVisiting,
 		isPopular: seed.favorite || seed.unread > 0,
 		primaryImageUrl: photos[0]
 			? `https://cdns.grindr.com/images/profile/480x480/${photos[0]}`
@@ -219,11 +227,15 @@ function isPartialId(id: number): boolean {
 function filteredGridIds(params: URLSearchParams): number[] {
 	const favorites = params.get("favorites") === "true";
 	const onlineOnly = params.get("onlineOnly") === "true";
+	const rightNow = params.get("rightNow") === "true";
+	const fresh = params.get("fresh") === "true";
 	const ageMin = num(params.get("ageMin"));
 	const ageMax = num(params.get("ageMax"));
 	if (
 		!favorites &&
 		!onlineOnly &&
+		!rightNow &&
+		!fresh &&
 		ageMin === undefined &&
 		ageMax === undefined
 	) {
@@ -237,6 +249,8 @@ function filteredGridIds(params: URLSearchParams): number[] {
 		)
 			return false;
 		if (onlineOnly && !seed.online) return false;
+		if (rightNow && demoRightNowStatusOf(id) === "NOT_ACTIVE") return false;
+		if (fresh && !isNewId(id)) return false;
 		if (ageMin !== undefined && (seed.age === null || seed.age < ageMin))
 			return false;
 		if (ageMax !== undefined && (seed.age === null || seed.age > ageMax))

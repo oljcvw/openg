@@ -1,5 +1,5 @@
-import type { InboxFilterRequest } from "$lib/api/messaging/conversations";
-import type { Conversation } from "$lib/model/messaging/conversations";
+import type { InboxFilterRequest } from "#lib/api/messaging/conversations.ts";
+import type { Conversation } from "#lib/model/messaging/conversations.ts";
 
 export function isTierGatedFilter(
 	filters: Partial<InboxFilterRequest>,
@@ -24,7 +24,6 @@ export function matchesInboxFilters({
 	if (filters.unreadOnly && data.unreadCount === 0) return false;
 	if (filters.onlineNowOnly && !data.onlineUntil) return false;
 	if (filters.rightNowOnly && data.rightNow === "NOT_ACTIVE") return false;
-	if (filters.chemistryOnly && !participant?.hasDatingPotential) return false;
 	if (
 		(participant?.distanceMetres ?? Infinity) >
 		(filters.distanceMeters ?? Infinity)

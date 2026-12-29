@@ -3,225 +3,170 @@
 	import ImageIcon from "phosphor-svelte/lib/ImageIcon";
 	import NavigationArrowIcon from "phosphor-svelte/lib/NavigationArrowIcon";
 	import TimerIcon from "phosphor-svelte/lib/TimerIcon";
-	import { expoOut, sineIn } from "svelte/easing";
-	import { fly } from "svelte/transition";
+	import { untrack } from "svelte";
 
-	import { Badge } from "$lib/components/ui/badge";
-	import { Button } from "$lib/components/ui/button";
-	import * as Drawer from "$lib/components/ui/drawer";
-	import * as Tabs from "$lib/components/ui/tabs";
-	import { Toggle } from "$lib/components/ui/toggle";
-	import { dismissOnBackGesture } from "$lib/platform/back-gesture-event.svelte";
+	import { preferencesSnapshot } from "#lib/app-data/preferences.svelte.ts";
+	import MediaSheet from "#lib/components/media-sheet/MediaSheet.svelte";
+	import MediaSheetActions from "#lib/components/media-sheet/MediaSheetActions.svelte";
+	import MediaSheetBody from "#lib/components/media-sheet/MediaSheetBody.svelte";
+	import MediaSheetTab from "#lib/components/media-sheet/MediaSheetTab.svelte";
+	import MediaSheetTabBar from "#lib/components/media-sheet/MediaSheetTabBar.svelte";
+	import * as Drawer from "#lib/components/ui/drawer/index.ts";
+	import * as Tabs from "#lib/components/ui/tabs/index.ts";
+	import { Toggle } from "#lib/components/ui/toggle/index.ts";
+	import { formatNumber } from "#lib/i18n/format.ts";
+	import { t } from "#lib/i18n/index.ts";
+	import { decodeGeohash } from "#lib/model/geohash.ts";
+	import type { Coordinates } from "#lib/location/location-request.svelte.ts";
 	import ComposerAlbumsTab from "./albums/ComposerAlbumsTab.svelte";
-	import ComposerUnimplementedTab from "./ComposerUnimplementedTab.svelte";
+	import ComposerLocationTab from "./location/ComposerLocationTab.svelte";
 	import ComposerMediaTab from "./media/ComposerMediaTab.svelte";
-	import type { SelectionTab, Tab, TabSelection } from "./tabs";
+	import {
+		selectionActionKeys,
+		type SelectionTab,
+		type Tab,
+		tabLabelKeys,
+		type TabSelection,
+	} from "./tabs";
 
 	const FULLSIZE_TABS: Tab[] = ["media", "albums"];
+	const EXPIRING_PHOTO_SECONDS = 10;
 
-	let { open = $bindable() }: { open: boolean } = $props();
+	let {
+		open = $bindable(),
+		onCloseAutoFocus,
+	}: { open: boolean; onCloseAutoFocus?: (event: Event) => void } = $props();
+
+	const locationHintId = $props.id();
 
 	let selectedTab = $state<Tab>("media");
 
-	const isFullsizeTab = $derived(FULLSIZE_TABS.includes(selectedTab));
-
-	let sheet = $state<HTMLDivElement | null>(null);
-	let peek = $state<HTMLDivElement | null>(null);
 	let tabs = $state<Partial<Record<Tab, SelectionTab | null>>>({});
 	let selections = $state<Partial<Record<Tab, TabSelection>>>({});
 	let expiring = $state(false);
+	let locationPin: Coordinates | undefined = $state();
 
 	const selection = $derived(selections[selectedTab]);
+	const isFullsizeTab = $derived(FULLSIZE_TABS.includes(selectedTab));
 
 	function submitSelection() {
 		tabs[selectedTab]?.submitSelection();
 	}
 
-	const settleQuietMs = 140;
-	let settleTimer: ReturnType<typeof setTimeout> | null = null;
-
-	function settleToNearestSize() {
-		const el = sheet;
-		const range = peek?.offsetHeight ?? 0;
-		if (!el || el.scrollTop <= 0 || el.scrollTop >= range) return;
-		el.scrollTo({
-			top: el.scrollTop < range / 2 ? 0 : range,
-			behavior: "smooth",
-		});
-	}
-
-	function scheduleSettle() {
-		if (settleTimer !== null) clearTimeout(settleTimer);
-		settleTimer = setTimeout(() => {
-			settleTimer = null;
-			settleToNearestSize();
-		}, settleQuietMs);
-	}
-
-	$effect(() => {
-		if (open) return;
-		if (settleTimer !== null) clearTimeout(settleTimer);
-		settleTimer = null;
+	$effect.pre(() => {
+		if (open) {
+			const geohash = untrack(() => preferencesSnapshot().geohash);
+			locationPin = geohash ? decodeGeohash(geohash) : undefined;
+			return;
+		}
 		selections = {};
 		expiring = false;
 	});
-
-	dismissOnBackGesture({
-		active: () => open,
-		dismiss: () => {
-			open = false;
-		},
-	});
 </script>
 
-<Drawer.Root bind:open>
-	<Drawer.Content
-		class={[
-			"mx-auto max-w-200 border-none bg-transparent p-0 shadow-none before:hidden",
-			{ "h-full": isFullsizeTab, "h-fit": !isFullsizeTab },
-		]}
-		handle={null}
-		onclick={(e) => {
-			if (
-				e.target instanceof HTMLDivElement &&
-				e.target.dataset.slot === "sheet-scroller"
-			) {
-				open = false;
-			}
-		}}
+<MediaSheet bind:open fullsize={isFullsizeTab} {onCloseAutoFocus}>
+	<Drawer.Title class="sr-only">
+		{t("chat.composer.attachments.a11y.title")}
+	</Drawer.Title>
+	<Tabs.Root
+		bind:value={selectedTab}
+		class={["min-h-0 gap-0", { "h-full": isFullsizeTab }]}
 	>
-		<Tabs.Root
-			bind:value={selectedTab}
-			class={["min-h-0 gap-0", { "h-full": isFullsizeTab }]}
-		>
-			<div
-				bind:this={sheet}
-				data-slot="sheet-scroller"
-				onscroll={scheduleSettle}
-				class={[
-					"no-scrollbar overflow-x-hidden overscroll-contain select-none",
-					{
-						"h-full overflow-y-auto": isFullsizeTab,
-						"h-fit": !isFullsizeTab,
-					},
-				]}
+		<MediaSheetBody fullsize={isFullsizeTab}>
+			<Tabs.Content
+				value="media"
+				tabindex={-1}
+				class="flex-1 flex-col data-[state=active]:flex"
 			>
-				{#if isFullsizeTab}
-					<div
-						bind:this={peek}
-						data-slot="sheet-peek"
-						class="pointer-events-none h-2/5"
-					></div>
+				<ComposerMediaTab
+					bind:this={tabs.media}
+					{expiring}
+					onSelectionChange={(mediaSelection) =>
+						(selections.media = mediaSelection)}
+					onClose={() => (open = false)}
+				/>
+			</Tabs.Content>
+			<Tabs.Content
+				value="albums"
+				tabindex={-1}
+				class="flex-1 flex-col data-[state=active]:flex"
+			>
+				<ComposerAlbumsTab
+					bind:this={tabs.albums}
+					onSelectionChange={(albumSelection) =>
+						(selections.albums = albumSelection)}
+					onClose={() => (open = false)}
+				/>
+			</Tabs.Content>
+			<Tabs.Content value="location" tabindex={-1}>
+				{#if selectedTab === "location"}
+					<ComposerLocationTab
+						bind:this={tabs.location}
+						bind:pinPos={locationPin}
+						hintId={locationHintId}
+						onSelectionChange={(locationSelection) =>
+							(selections.location = locationSelection)}
+						onClose={() => (open = false)}
+					/>
 				{/if}
-				<div
-					data-slot="sheet-panel"
-					class={[
-						" rounded-t-4xl border border-border bg-popover px-4 pb-20 shadow-xl",
-						{ "min-h-full": isFullsizeTab },
-					]}
-				>
-					<div
-						data-slot="drawer-handle"
-						class="mx-auto my-3 h-1.5 w-25 rounded-full bg-muted"
-					></div>
-					<Tabs.Content value="media">
-						<ComposerMediaTab
-							bind:this={tabs.media}
-							{expiring}
-							onSelectionChange={(mediaSelection) =>
-								(selections.media = mediaSelection)}
-							onClose={() => (open = false)}
-						/>
-					</Tabs.Content>
-					<Tabs.Content value="albums">
-						<ComposerAlbumsTab
-							bind:this={tabs.albums}
-							onSelectionChange={(albumSelection) =>
-								(selections.albums = albumSelection)}
-							onClose={() => (open = false)}
-						/>
-					</Tabs.Content>
-					<Tabs.Content value="location">
-						<ComposerUnimplementedTab
-							label="Sharing location"
-							issue={35}
-						/>
-					</Tabs.Content>
-				</div>
-			</div>
+			</Tabs.Content>
+		</MediaSheetBody>
 
-			{#if selection !== undefined && selection.count > 0}
-				<div
-					class="pointer-events-none absolute inset-x-0 bottom-18 flex justify-center gap-2"
-					in:fly={{ duration: 600, y: 100, easing: expoOut }}
-					out:fly={{ duration: 400, y: 100, easing: sineIn }}
-				>
-					{#if selectedTab === "media"}
-						<Toggle
-							aria-label="Set photo as expiring after 10 seconds"
-							size="lg"
-							class={[
-								"pointer-events-auto",
-								{
-									"bg-muted hover:bg-muted/80": !expiring,
-									"bg-popover-foreground! text-popover hover:bg-popover-foreground/80! hover:text-popover":
-										expiring,
-								},
-							]}
-							variant="default"
-							bind:pressed={expiring}
-						>
-							<TimerIcon
-								weight={expiring ? "fill" : "regular"}
-								class="size-5"
-							/>
-							{#if expiring}
-								10s
-							{:else}
-								Off
-							{/if}
-						</Toggle>
-					{/if}
-					<Button
+		<MediaSheetActions
+			aboveTabBar
+			label={selection === undefined
+				? ""
+				: t(selectionActionKeys[selection.action])}
+			count={selection?.count ?? 0}
+			showCount={selectedTab !== "location"}
+			onSubmit={submitSelection}
+		>
+			{#snippet leading()}
+				{#if selectedTab === "media"}
+					<Toggle
+						aria-label={t(
+							"chat.composer.attachments.expiring.a11y.toggle",
+							{ count: EXPIRING_PHOTO_SECONDS },
+						)}
 						size="lg"
-						class="pointer-events-auto shadow-lg"
-						onclick={submitSelection}
+						class={{
+							"bg-muted hover:bg-muted/80": !expiring,
+							"bg-popover-foreground! text-popover hover:bg-popover-foreground/80! hover:text-popover":
+								expiring,
+						}}
+						variant="default"
+						bind:pressed={expiring}
 					>
-						{selection.label}
-						<Badge
-							variant="secondary"
-							class="bg-primary-foreground/10 text-primary-foreground"
-						>
-							{selection.count}
-						</Badge>
-					</Button>
-				</div>
-			{/if}
+						<TimerIcon
+							weight={expiring ? "fill" : "regular"}
+							class="size-5"
+						/>
+						{#if expiring}
+							{formatNumber({
+								value: EXPIRING_PHOTO_SECONDS,
+								preset: "durationSeconds",
+							})}
+						{:else}
+							{t("chat.composer.attachments.expiring.off")}
+						{/if}
+					</Toggle>
+				{/if}
+			{/snippet}
+		</MediaSheetActions>
 
-			<Drawer.Footer
-				class="absolute inset-x-0 bottom-0 items-center rounded-b-4xl pt-1 pb-2 select-none"
-			>
-				<Tabs.List>
-					{@render tab("media")}
-					{@render tab("albums")}
-					{@render tab("location")}
-				</Tabs.List>
-			</Drawer.Footer>
-		</Tabs.Root>
-	</Drawer.Content>
-</Drawer.Root>
-
-{#snippet tab(tab: Tab)}
-	<Tabs.Trigger value={tab} class="h-auto flex-col gap-0.5 px-4 py-1.5">
-		{#if tab === "media"}
-			<ImageIcon weight="fill" class="size-5" />
-			Media
-		{:else if tab === "albums"}
-			<FolderOpenIcon weight="fill" class="size-5" />
-			Albums
-		{:else if tab === "location"}
-			<NavigationArrowIcon weight="fill" class="size-5" />
-			Location
-		{/if}
-	</Tabs.Trigger>
-{/snippet}
+		<MediaSheetTabBar>
+			<MediaSheetTab value="media">
+				<ImageIcon weight="fill" class="size-5" />
+				{t(tabLabelKeys.media)}
+			</MediaSheetTab>
+			<MediaSheetTab value="albums">
+				<FolderOpenIcon weight="fill" class="size-5" />
+				{t(tabLabelKeys.albums)}
+			</MediaSheetTab>
+			<MediaSheetTab value="location">
+				<NavigationArrowIcon weight="fill" class="size-5" />
+				{t(tabLabelKeys.location)}
+			</MediaSheetTab>
+		</MediaSheetTabBar>
+	</Tabs.Root>
+</MediaSheet>

@@ -13,6 +13,8 @@ let
     ++ [
       pkgs.xcbuild
       pkgs.cctools
+      pkgs.rcodesign
+      pkgs.zip
     ];
 
   env = {
@@ -26,11 +28,13 @@ in
     runtimeInputs = toolchainInputs;
     inherit env;
     text = ''
-      for tool in hdiutil osascript codesign ditto xcrun; do
+      for tool in hdiutil osascript codesign ditto xcrun assetutil; do
         command -v "$tool" >/dev/null \
           || { echo "FATAL: $tool not found — run xcode-select --install" >&2; exit 1; }
       done
 
+      unset ZIP ZIPOPT "''${!RCODESIGN_@}"
+      ${common.freshCheckout}
       bun ci
       bun scripts/package-macos.ts "$@"
     '';

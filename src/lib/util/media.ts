@@ -1,7 +1,7 @@
-import { convertFileSrc, isTauri } from "@tauri-apps/api/core";
+import { convertFileSrc } from "@tauri-apps/api/core";
 
-import { demoEnabled, demoMediaUrl } from "$lib/demo";
-import { toBase64Url } from "$lib/util/base64";
+import { demoMediaUrl } from "#lib/demo/index.ts";
+import { toBase64Url } from "#lib/util/base64.ts";
 
 const MEDIA_SCHEME = "ogmedia";
 
@@ -24,10 +24,17 @@ export function proxyMediaUrl(
 	{ as = "image" }: ProxyOptions = {},
 ): string | null {
 	if (typeof url !== "string") return null;
-	if (demoEnabled || !isTauri()) return url;
+	if (__DEMO__) return url;
 	if (!url.startsWith("https://")) return url;
 	const payload = toBase64Url(new TextEncoder().encode(url));
 	return convertFileSrc(`${FETCHER_TAG[as]}${payload}`, MEDIA_SCHEME);
+}
+
+export function isProxiedMediaUrl(url: URL): boolean {
+	return (
+		url.protocol === `${MEDIA_SCHEME}:` ||
+		url.hostname === `${MEDIA_SCHEME}.localhost`
+	);
 }
 
 export function profileMediaUrl({
@@ -37,8 +44,29 @@ export function profileMediaUrl({
 	mediaHash: string;
 	size: keyof typeof CDN_VARIANTS;
 }): string {
-	if (demoEnabled) return demoMediaUrl(mediaHash);
+	if (__DEMO__) return demoMediaUrl(mediaHash);
 	return proxyMediaUrl(
 		`https://cdns.grindr.com/images/${CDN_VARIANTS[size]}/${mediaHash}`,
 	);
+}
+
+export function retryMediaSrc({
+	src,
+	attempt,
+}: {
+	src: string;
+	attempt: number;
+}): string {
+	return `${src}${src.includes("?") ? "&" : "?"}retry=${attempt}`;
+}
+
+export function firstFrameSrc(src: string): string {
+	return `${src}#t=0.001`;
+}
+
+export function releaseVideoOnDestroy(video: HTMLVideoElement): () => void {
+	return () => {
+		video.removeAttribute("src");
+		video.load();
+	};
 }

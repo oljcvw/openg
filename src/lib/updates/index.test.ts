@@ -1,33 +1,36 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { invokeMock, listenMock, isTauriMock } = vi.hoisted(() => ({
+const { invokeMock, listenMock } = vi.hoisted(() => ({
 	invokeMock: vi.fn(),
 	listenMock: vi.fn(),
-	isTauriMock: vi.fn(() => true),
 }));
 
-vi.mock("@tauri-apps/api/core", () => ({
-	invoke: invokeMock,
-	isTauri: isTauriMock,
-}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: listenMock }));
 
+import { resetPlatform, runningOn } from "#lib/test/platform.ts";
 import {
 	asUpdateError,
 	cancelUpdateDownload,
 	checkForUpdate,
+	discardStagedUpdate,
+	getInstalledVersion,
 	getUpdateCapability,
 	getUpdateProgress,
 	getUpdateReadiness,
+	installPending,
 	installUpdate,
 	onUpdateProgress,
 	setAutomaticUpdateChecks,
 	startUpdateDownload,
-} from "$lib/updates";
-import { stageOf } from "$lib/updates/stage";
-import type { Progress } from "$lib/updates/types";
+	updatesAvailableHere,
+} from "#lib/updates/index.ts";
+import { stageOf } from "#lib/updates/stage.ts";
+import type { Progress } from "#lib/updates/types.ts";
 
 const release = {
+	component: "app",
+	kind: "update",
 	tag: "v0.1.0-beta.4",
 	version: "0.1.0-beta.4",
 	notes: "# notes",
@@ -49,7 +52,58 @@ const release = {
 beforeEach(() => {
 	invokeMock.mockReset();
 	listenMock.mockReset();
-	isTauriMock.mockReturnValue(true);
+	runningOn("android");
+});
+
+afterEach(() => {
+	resetPlatform();
+	vi.unstubAllGlobals();
+});
+
+describe("where updates exist", () => {
+	it.each(["android", "linux", "macos", "windows"] as const)(
+		"updates %s",
+		(platform) => {
+			runningOn(platform);
+			expect(updatesAvailableHere()).toBe(true);
+		},
+	);
+
+	it.each(["android", "linux", "macos", "windows"] as const)(
+		"leaves %s alone in the demo",
+		(platform) => {
+			runningOn(platform);
+			vi.stubGlobal("__DEMO__", true);
+			expect(updatesAvailableHere()).toBe(false);
+		},
+	);
+
+	it("never updates iOS, whose app ships no updater", () => {
+		runningOn("ios");
+		expect(updatesAvailableHere()).toBe(false);
+	});
+});
+
+describe("on iOS", () => {
+	beforeEach(() => {
+		runningOn("ios");
+	});
+
+	it("reports no capability or readiness for iOS without asking the backend", async () => {
+		const unsupported = {
+			state: "unsupported",
+			detail: { reason: "noReleaseArtifacts", detail: { target: "ios" } },
+		};
+		expect(await getUpdateCapability()).toEqual(unsupported);
+		expect(await getUpdateReadiness("google-oauth")).toEqual(unsupported);
+		expect(invokeMock).not.toHaveBeenCalled();
+	});
+
+	it("reports no install state without asking the backend", async () => {
+		expect(await installPending()).toBe(false);
+		expect(await getInstalledVersion("fcm")).toBeNull();
+		expect(invokeMock).not.toHaveBeenCalled();
+	});
 });
 
 describe("update checks", () => {
@@ -60,9 +114,10 @@ describe("update checks", () => {
 			release,
 		});
 
-		const result = await checkForUpdate("automatic");
+		const result = await checkForUpdate({ trigger: "automatic" });
 
-		expect(invokeMock).toHaveBeenCalledWith("update_check", {
+		expect(invokeMock).toHaveBeenCalledWith("updater_check", {
+			component: "app",
 			trigger: "automatic",
 		});
 		expect(result.available).toBe(true);
@@ -76,7 +131,7 @@ describe("update checks", () => {
 			release: null,
 		});
 
-		const result = await checkForUpdate("manual");
+		const result = await checkForUpdate({ trigger: "manual" });
 
 		expect(result.available).toBe(false);
 		expect(result.release).toBeNull();
@@ -84,17 +139,20 @@ describe("update checks", () => {
 
 	it("rejects a payload that does not match the backend contract", async () => {
 		invokeMock.mockResolvedValue({ available: "yes" });
-		await expect(checkForUpdate("manual")).rejects.toThrow();
+		await expect(checkForUpdate({ trigger: "manual" })).rejects.toThrow();
 	});
 });
 
 describe("capability and readiness", () => {
-	it("never reaches the backend outside a Tauri build", async () => {
-		isTauriMock.mockReturnValue(false);
+	it("never reaches the backend in the demo", async () => {
+		vi.stubGlobal("__DEMO__", true);
 
 		expect(await getUpdateCapability()).toEqual({
 			state: "unsupported",
-			detail: { reason: "noReleaseArtifacts", detail: { target: "web" } },
+			detail: {
+				reason: "noReleaseArtifacts",
+				detail: { target: "demo" },
+			},
 		});
 		expect(await getUpdateReadiness()).toMatchObject({
 			state: "unsupported",
@@ -122,12 +180,33 @@ describe("capability and readiness", () => {
 		});
 	});
 
+	it("parses an AppImage sitting where it cannot replace itself", async () => {
+		invokeMock.mockResolvedValue({
+			state: "unsupported",
+			detail: {
+				reason: "locationNotWritable",
+				detail: { path: "/opt/open-grind.AppImage" },
+			},
+		});
+
+		const capability = await getUpdateCapability();
+
+		expect(capability).toEqual({
+			state: "unsupported",
+			detail: {
+				reason: "locationNotWritable",
+				detail: { path: "/opt/open-grind.AppImage" },
+			},
+		});
+	});
+
 	it("parses a staged update that is ready to install", async () => {
 		invokeMock.mockResolvedValue({
 			state: "ready",
 			detail: {
 				tag: "v0.1.0-beta.4",
 				version: "0.1.0-beta.4",
+				kind: "update",
 				canInstallNow: true,
 			},
 		});
@@ -143,9 +222,48 @@ describe("capability and readiness", () => {
 	});
 });
 
+describe("local install state", () => {
+	it("never reaches the backend in the demo", async () => {
+		vi.stubGlobal("__DEMO__", true);
+
+		expect(await installPending()).toBe(false);
+		expect(await getInstalledVersion("google-oauth")).toBeNull();
+		expect(invokeMock).not.toHaveBeenCalled();
+	});
+
+	it("reports whether a committed install session is still open", async () => {
+		invokeMock.mockResolvedValue(true);
+
+		expect(await installPending()).toBe(true);
+		expect(invokeMock).toHaveBeenCalledWith("updater_install_pending");
+	});
+
+	it("reads the installed version of the component the caller names", async () => {
+		invokeMock.mockResolvedValue("1.4.0");
+
+		expect(await getInstalledVersion("google-oauth")).toBe("1.4.0");
+		expect(invokeMock).toHaveBeenCalledWith("updater_installed_version", {
+			component: "google-oauth",
+		});
+	});
+
+	it("reports an absent component as no version", async () => {
+		invokeMock.mockResolvedValue(null);
+		expect(await getInstalledVersion("google-oauth")).toBeNull();
+	});
+
+	it("rejects payloads that do not match the backend contract", async () => {
+		invokeMock.mockResolvedValue({ pending: true });
+		await expect(installPending()).rejects.toThrow();
+		await expect(getInstalledVersion("google-oauth")).rejects.toThrow();
+	});
+});
+
 describe("download and install", () => {
 	it("returns progress for a started download", async () => {
 		invokeMock.mockResolvedValue({
+			component: "app",
+			kind: "update",
 			tag: "v0.1.0-beta.4",
 			version: "0.1.0-beta.4",
 			phase: "downloading",
@@ -153,14 +271,22 @@ describe("download and install", () => {
 			total: 72294080,
 		});
 
-		const progress = await startUpdateDownload();
+		const progress = await startUpdateDownload("app", {
+			trigger: "launch",
+		});
 
-		expect(invokeMock).toHaveBeenCalledWith("update_download");
+		expect(invokeMock).toHaveBeenCalledWith("updater_download", {
+			component: "app",
+			trigger: "launch",
+		});
 		expect(progress.phase).toBe("downloading");
+		expect(progress.kind).toBe("update");
 	});
 
 	it("carries the failure detail on a failed transfer", async () => {
 		invokeMock.mockResolvedValue({
+			component: "app",
+			kind: "update",
 			tag: "v0.1.0-beta.4",
 			version: "0.1.0-beta.4",
 			phase: "failed",
@@ -186,13 +312,31 @@ describe("download and install", () => {
 	it("asks the backend to stop an in-flight download", async () => {
 		invokeMock.mockResolvedValue(null);
 		await cancelUpdateDownload();
-		expect(invokeMock).toHaveBeenCalledWith("update_cancel_download");
+		expect(invokeMock).toHaveBeenCalledWith("updater_cancel_download", {
+			component: "app",
+		});
+	});
+
+	it("addresses the component the caller names, not always the app", async () => {
+		invokeMock.mockResolvedValue(null);
+		await installUpdate("google-oauth");
+		expect(invokeMock).toHaveBeenCalledWith("updater_install", {
+			component: "google-oauth",
+		});
+
+		invokeMock.mockClear();
+		await discardStagedUpdate("google-oauth");
+		expect(invokeMock).toHaveBeenCalledWith("updater_discard", {
+			component: "google-oauth",
+		});
 	});
 
 	it("hands off to the system installer without a payload of its own", async () => {
 		invokeMock.mockResolvedValue(null);
 		await installUpdate();
-		expect(invokeMock).toHaveBeenCalledWith("update_install");
+		expect(invokeMock).toHaveBeenCalledWith("updater_install", {
+			component: "app",
+		});
 	});
 
 	it("forwards the opt-in flag when turning automatic checks on", async () => {
@@ -203,7 +347,7 @@ describe("download and install", () => {
 
 		const settings = await setAutomaticUpdateChecks(true);
 
-		expect(invokeMock).toHaveBeenCalledWith("update_set_auto_check", {
+		expect(invokeMock).toHaveBeenCalledWith("updater_set_auto_check", {
 			enabled: true,
 		});
 		expect(settings.autoCheck).toBe(true);
@@ -219,18 +363,23 @@ describe("progress events", () => {
 			string,
 			(event: { payload: unknown }) => void,
 		];
-		expect(event).toBe("update:progress");
+		expect(event).toBe("updater:progress");
 
 		callback({
 			payload: {
-				tag: "v0.1.0-beta.4",
-				version: "0.1.0-beta.4",
+				component: "google-oauth",
+				kind: "install",
+				tag: "v1.2.0",
+				version: "1.2.0",
 				phase: "verifying",
 				received: 72294080,
 				total: 72294080,
 			},
 		});
 		expect(handler).toHaveBeenCalledOnce();
+		expect(handler).toHaveBeenCalledWith(
+			expect.objectContaining({ kind: "install" }),
+		);
 
 		vi.spyOn(console, "error").mockImplementation(() => {});
 		callback({ payload: { phase: "nonsense" } });

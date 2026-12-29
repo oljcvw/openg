@@ -5,11 +5,10 @@
   common,
 }:
 let
-  # Parsed from gradle.properties so versions live in exactly one place.
-  gradleProperties =
+  readProperties =
+    file:
     let
-      raw = builtins.readFile ../src-tauri/gen/android/gradle.properties;
-      lines = lib.splitString "\n" raw;
+      lines = lib.splitString "\n" (builtins.readFile file);
       isPair = l: !(lib.hasPrefix "#" l) && (builtins.match ".+=.+" l != null);
       toPair =
         l:
@@ -22,6 +21,15 @@ let
         };
     in
     builtins.listToAttrs (map toPair (builtins.filter isPair lines));
+
+  # Parsed from gradle.properties so versions live in exactly one place.
+  gradleProperties = readProperties ../src-tauri/gen/android/gradle.properties;
+
+  fdroidPins = readProperties ../ci/fdroid/toolchain.properties;
+  stalePins = lib.filterAttrs (name: version: fdroidPins."${name}.version" != version) {
+    bun = pkgs.bun.version;
+    libclang = pkgs.libclang.version;
+  };
 
   androidPlatformVersion = gradleProperties."opengrind.android.compileSdk";
   androidBuildToolsVersion = gradleProperties."opengrind.android.buildTools";
@@ -109,6 +117,8 @@ let
     text = ''
       set -euo pipefail
 
+      ${common.cleanEnv}
+      unset SOURCE_DATE_EPOCH
       ${envExports}
       export PATH="${buildToolsBin}:${cmakeBin}:$PATH"
       export NODE_OPTIONS="''${NODE_OPTIONS:---max-old-space-size=4096}"
@@ -139,39 +149,28 @@ let
       TARGET="''${1:-apk}"
 
       bun ci
-      # OPEN_GRIND_ANDROID_ABI=aarch64 builds one ABI instead of universal.
+      rm -rf "$ROOT/src-tauri/gen/android/app/build/outputs/apk" "$ROOT/src-tauri/gen/android/app/build/outputs/bundle"
+      # OPEN_GRIND_ANDROID_ABI=aarch64 builds only that ABI's split.
       if [ -n "''${OPEN_GRIND_ANDROID_ABI:-}" ]; then
-        bun run tauri android build --"$TARGET" --target "''${OPEN_GRIND_ANDROID_ABI}"
+        bun run tauri android build --"$TARGET" --split-per-abi --target "''${OPEN_GRIND_ANDROID_ABI}"
+      elif [ "$TARGET" = "apk" ]; then
+        OPEN_GRIND_ANDROID_SPLITS=1 bun run tauri android build --apk
       else
         bun run tauri android build --"$TARGET"
       fi
 
-      if [ -n "''${OPEN_GRIND_KEYSTORE_PROPERTIES:-}" ]; then sfx=""; else sfx="-unsigned"; fi
-      base="$ROOT/src-tauri/gen/android/app/build/outputs"
-
       echo
-      if [ "$TARGET" = "aab" ]; then
-        echo "Produced app bundle(s) under: $base/bundle/"
-      else
-        # Version-stamp the APK post-build (not in Gradle, which would desync
-        # Tauri's default-path lookup) so local/CI artifacts are identifiable.
-        reldir="$base/apk/universal/release"
-        src="$reldir/app-universal-release$sfx.apk"
-        version="$(sed -n 's/^tauri\.android\.versionName=//p' \
-          "$ROOT/src-tauri/gen/android/app/tauri.properties")"
-        apk="$reldir/open-grind-v$version-android$sfx.apk"
-        if [ -f "$src" ]; then
-          mv -f "$src" "$apk"
-          printf 'Produced: %s (%s)\n' "$apk" "$(du -h "$apk" | cut -f1)"
-        else
-          printf 'Produced: %s (expected, not found)\n' "$src"
-        fi
-      fi
+      "$ROOT/ci/android-outputs.sh"
     '';
   };
 in
 {
-  package = buildAndroidScript;
+  package =
+    lib.throwIf (stalePins != { })
+      "flake.lock now resolves ${
+        lib.concatStringsSep ", " (lib.mapAttrsToList (name: version: "${name} ${version}") stalePins)
+      }; update ci/fdroid/toolchain.properties (versions and sha256s) or F-Droid stops reproducing the APK"
+      buildAndroidScript;
 
   devShell = pkgs.mkShell (
     buildEnv

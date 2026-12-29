@@ -1,23 +1,30 @@
-import { accountScoped } from "$lib/api/account-caches";
-import { markBlockedProfilesUnviewable } from "$lib/api/browse/blocks";
-import { markHiddenProfilesUnviewable } from "$lib/api/browse/hides";
-import { getReceivedTaps } from "$lib/api/interest/taps";
+import { accountScoped } from "#lib/api/account-caches.ts";
+import { markBlockedAndHiddenProfilesUnviewable } from "#lib/api/browse/unviewable-profiles.ts";
+import { getReceivedTaps } from "#lib/api/interest/taps.ts";
 import {
 	isProfileViewable,
 	onProfileViewabilityChange,
-} from "$lib/api/users/profile-viewability";
-import { onProfileEdit } from "$lib/api/users/profiles";
-import { tapsLastViewed } from "$lib/interest/taps-last-viewed";
-import { ReconcilingListState } from "$lib/util/reconciling-list-state.svelte";
-import { tapV1TapSentEventSchema, ws } from "$lib/ws.svelte";
-import type { TapProfile } from "$lib/model/interest/tap-profile";
+} from "#lib/api/users/profile-viewability.ts";
+import { onProfileEdit } from "#lib/api/users/profiles.ts";
+import { t } from "#lib/i18n/index.ts";
+import { tapsLastViewed } from "#lib/interest/taps-last-viewed.ts";
+import { announceTap } from "#lib/push/announce.ts";
+import { ReconcilingListState } from "#lib/util/reconciling-list-state.svelte.ts";
+import { tapV1TapSentEventSchema, ws } from "#lib/ws.svelte.ts";
+import type { TapProfile } from "#lib/model/interest/tap-profile.ts";
 
 const PAGE_SIZE = 20;
 
 type TapsSnapshot = { profiles: TapProfile[] };
 
+type IncomingTapHandler = (tap: {
+	senderId: number;
+	senderName: string | null;
+}) => void;
+
 export class TapsState extends ReconcilingListState<TapProfile, TapsSnapshot> {
 	readonly ourProfileId: number;
+	readonly #onIncomingTap: IncomingTapHandler | undefined;
 
 	#all: TapProfile[] = $state([]);
 	#lastViewedAt = $state(0);
@@ -28,7 +35,7 @@ export class TapsState extends ReconcilingListState<TapProfile, TapsSnapshot> {
 	#unsubscribeViewability = onProfileViewabilityChange(
 		({ profileId, viewable }) => {
 			if (viewable) {
-				void this.refresh();
+				void this.refreshOrDefer({ attended: false });
 				return;
 			}
 			this.#all = this.#all.filter((tap) => tap.profileId !== profileId);
@@ -39,12 +46,20 @@ export class TapsState extends ReconcilingListState<TapProfile, TapsSnapshot> {
 		this.setFavorite({ profileId, isFavorite: patch.isFavorite });
 	});
 
-	constructor({ ourProfileId }: { ourProfileId: number }) {
+	constructor({
+		ourProfileId,
+		onIncomingTap,
+	}: {
+		ourProfileId: number;
+		onIncomingTap?: IncomingTapHandler;
+	}) {
 		super({
 			pageSize: PAGE_SIZE,
-			refreshErrorLabel: "Failed to refresh taps",
+			refreshErrorLabel: () => t("interest.taps.errors.refreshFailed"),
+			marksOnline: true,
 		});
 		this.ourProfileId = ourProfileId;
+		this.#onIncomingTap = onIncomingTap;
 		this.#lastViewedAt = tapsLastViewed.load(ourProfileId);
 		this.start();
 	}
@@ -74,12 +89,7 @@ export class TapsState extends ReconcilingListState<TapProfile, TapsSnapshot> {
 	}
 
 	protected fetch(): Promise<TapsSnapshot> {
-		void markBlockedProfilesUnviewable().catch((error) =>
-			console.error(error),
-		);
-		void markHiddenProfilesUnviewable().catch((error) =>
-			console.error(error),
-		);
+		markBlockedAndHiddenProfilesUnviewable();
 		return getReceivedTaps();
 	}
 
@@ -137,6 +147,10 @@ export class TapsState extends ReconcilingListState<TapProfile, TapsSnapshot> {
 			(event) => {
 				const tap = event.payload;
 				if (tap.recipientId !== this.ourProfileId) return;
+				this.#onIncomingTap?.({
+					senderId: tap.senderId,
+					senderName: tap.senderDisplayName,
+				});
 				this.upsert({
 					distance: null,
 					profileImageMediaHash: tap.senderProfileImageHash,
@@ -157,5 +171,6 @@ export class TapsState extends ReconcilingListState<TapProfile, TapsSnapshot> {
 }
 
 export const getTapsState = accountScoped(
-	(ourProfileId) => new TapsState({ ourProfileId }),
+	(ourProfileId) =>
+		new TapsState({ ourProfileId, onIncomingTap: announceTap }),
 );

@@ -7,7 +7,7 @@ on:
         description: x86_64 builders to compare
         type: choice
         default: all
-        options: [all, cherry, vultr, hetzner, none]
+        options: [all, vultr, hetzner, none]
       arm64_providers:
         description: arm64 builders to compare
         type: choice
@@ -31,7 +31,7 @@ concurrency:
 env:
   BOXES: >-
     ${{ inputs.x86_64_providers == 'none' && '[]'
-    || (inputs.x86_64_providers == 'all' && '["cherry","vultr","hetzner"]'
+    || (inputs.x86_64_providers == 'all' && '["vultr","hetzner"]'
     || format('["{0}"]', inputs.x86_64_providers)) }}
   ARM_BOXES: >-
     ${{ inputs.arm64_providers == 'none' && '[]'
@@ -47,9 +47,9 @@ jobs:
       fail-fast: false
       matrix:
         provider: >-
-          ${{ fromJson(inputs.x86_64_providers == 'all' && '["cherry","vultr","hetzner"]'
+          ${{ fromJson(inputs.x86_64_providers == 'all' && '["vultr","hetzner"]'
           || format('["{0}"]', inputs.x86_64_providers)) }}
-    runs-on: ["build", "${{ matrix.provider }}"]
+    runs-on: ["debian", "8c16g", "${{ matrix.provider }}"]
     timeout-minutes: 55
     env:
       BUILD_ROOT: /work
@@ -67,7 +67,7 @@ jobs:
           cd "$BUILD_ROOT"
           git init -q .
           git remote add origin "$FORGEJO_SERVER_URL/$FORGEJO_REPOSITORY.git"
-          git fetch -q --depth 1 origin "$FORGEJO_REF_NAME"
+          git fetch -q --depth 1 origin "$FORGEJO_SHA"
           git checkout -q "$FORGEJO_SHA"
           git submodule update --init --recursive
       - name: Check the version
@@ -78,13 +78,13 @@ jobs:
         run: cd "${BUILD_ROOT:?}" && sh ci/setup-build.sh nix
       - name: Build
         run: cd "${BUILD_ROOT:?}" && nix run .#build-android
-      - name: Collect APK
+      - name: Collect APKs
         run: |
           : "${BUILD_ROOT:?}"
-          apk=("$BUILD_ROOT"/src-tauri/gen/android/app/build/outputs/apk/universal/release/*-unsigned.apk)
-          [ ${#apk[@]} -eq 1 ]
+          apks=("$BUILD_ROOT"/src-tauri/gen/android/app/build/outputs/apk/*/release/*-unsigned.apk)
+          [ ${#apks[@]} -eq 5 ]
           mkdir -p out
-          cp "${apk[0]}" out/
+          cp "${apks[@]}" out/
       - name: Check the Android credits
         run: |
           cd "${BUILD_ROOT:?}"
@@ -104,7 +104,9 @@ jobs:
         with:
           name: open-grind-unsigned-android-${{ matrix.provider }}
           path: out/
-          retention-days: 1
+          retention-days: 2
+      - name: List the checksums
+        run: cd out && sha256sum -- *
 
   build-linux:
     if: >-
@@ -114,9 +116,9 @@ jobs:
       fail-fast: false
       matrix:
         provider: >-
-          ${{ fromJson(inputs.x86_64_providers == 'all' && '["cherry","vultr","hetzner"]'
+          ${{ fromJson(inputs.x86_64_providers == 'all' && '["vultr","hetzner"]'
           || format('["{0}"]', inputs.x86_64_providers)) }}
-    runs-on: ["build", "${{ matrix.provider }}"]
+    runs-on: ["debian", "8c16g", "${{ matrix.provider }}"]
     timeout-minutes: 30
     env:
       BUILD_ROOT: /work-linux
@@ -131,7 +133,7 @@ jobs:
           cd "$BUILD_ROOT"
           git init -q .
           git remote add origin "$FORGEJO_SERVER_URL/$FORGEJO_REPOSITORY.git"
-          git fetch -q --depth 1 origin "$FORGEJO_REF_NAME"
+          git fetch -q --depth 1 origin "$FORGEJO_SHA"
           git checkout -q "$FORGEJO_SHA"
           git submodule update --init --recursive
       - name: Check the version
@@ -159,7 +161,9 @@ jobs:
         with:
           name: open-grind-unsigned-linux-${{ matrix.provider }}
           path: out/
-          retention-days: 1
+          retention-days: 2
+      - name: List the checksums
+        run: cd out && sha256sum -- *
 
   build-linux-arm64:
     if: >-
@@ -171,7 +175,7 @@ jobs:
         provider: >-
           ${{ fromJson(inputs.arm64_providers == 'all' && '["scaleway","gcore"]'
           || format('["{0}"]', inputs.arm64_providers)) }}
-    runs-on: ["build-arm64", "${{ matrix.provider }}"]
+    runs-on: ["debian", "arm-8c16g", "${{ matrix.provider }}"]
     timeout-minutes: 40
     env:
       BUILD_ROOT: /work-linux
@@ -186,7 +190,7 @@ jobs:
           cd "$BUILD_ROOT"
           git init -q .
           git remote add origin "$FORGEJO_SERVER_URL/$FORGEJO_REPOSITORY.git"
-          git fetch -q --depth 1 origin "$FORGEJO_REF_NAME"
+          git fetch -q --depth 1 origin "$FORGEJO_SHA"
           git checkout -q "$FORGEJO_SHA"
           git submodule update --init --recursive
       - name: Check the version
@@ -214,7 +218,9 @@ jobs:
         with:
           name: open-grind-unsigned-linux-arm64-${{ matrix.provider }}
           path: out/
-          retention-days: 1
+          retention-days: 2
+      - name: List the checksums
+        run: cd out && sha256sum -- *
 
   build-windows-x64:
     if: >-
@@ -224,9 +230,9 @@ jobs:
       fail-fast: false
       matrix:
         provider: >-
-          ${{ fromJson(inputs.x86_64_providers == 'all' && '["cherry","vultr","hetzner"]'
+          ${{ fromJson(inputs.x86_64_providers == 'all' && '["vultr","hetzner"]'
           || format('["{0}"]', inputs.x86_64_providers)) }}
-    runs-on: ["build", "${{ matrix.provider }}"]
+    runs-on: ["debian", "8c16g", "${{ matrix.provider }}"]
     timeout-minutes: 25
     env:
       BUILD_ROOT: /work-windows
@@ -243,7 +249,7 @@ jobs:
           cd "$BUILD_ROOT"
           git init -q .
           git remote add origin "$FORGEJO_SERVER_URL/$FORGEJO_REPOSITORY.git"
-          git fetch -q --depth 1 origin "$FORGEJO_REF_NAME"
+          git fetch -q --depth 1 origin "$FORGEJO_SHA"
           git checkout -q "$FORGEJO_SHA"
           git submodule update --init --recursive
       - name: Check the version
@@ -266,7 +272,9 @@ jobs:
         with:
           name: open-grind-unsigned-windows-x86_64-${{ matrix.provider }}
           path: out/
-          retention-days: 1
+          retention-days: 2
+      - name: List the checksums
+        run: cd out && sha256sum -- *
 
   build-windows-arm64:
     if: >-
@@ -276,9 +284,9 @@ jobs:
       fail-fast: false
       matrix:
         provider: >-
-          ${{ fromJson(inputs.x86_64_providers == 'all' && '["cherry","vultr","hetzner"]'
+          ${{ fromJson(inputs.x86_64_providers == 'all' && '["vultr","hetzner"]'
           || format('["{0}"]', inputs.x86_64_providers)) }}
-    runs-on: ["build", "${{ matrix.provider }}"]
+    runs-on: ["debian", "8c16g", "${{ matrix.provider }}"]
     timeout-minutes: 25
     env:
       BUILD_ROOT: /work-windows
@@ -295,7 +303,7 @@ jobs:
           cd "$BUILD_ROOT"
           git init -q .
           git remote add origin "$FORGEJO_SERVER_URL/$FORGEJO_REPOSITORY.git"
-          git fetch -q --depth 1 origin "$FORGEJO_REF_NAME"
+          git fetch -q --depth 1 origin "$FORGEJO_SHA"
           git checkout -q "$FORGEJO_SHA"
           git submodule update --init --recursive
       - name: Check the version
@@ -318,7 +326,9 @@ jobs:
         with:
           name: open-grind-unsigned-windows-arm64-${{ matrix.provider }}
           path: out/
-          retention-days: 1
+          retention-days: 2
+      - name: List the checksums
+        run: cd out && sha256sum -- *
 
   verify:
     needs:
@@ -337,14 +347,14 @@ jobs:
       && needs.build-linux-arm64.result != 'failure'
       && needs.build-windows-x64.result != 'failure'
       && needs.build-windows-arm64.result != 'failure'
-    runs-on: ["verify", "hetzner"]
+    runs-on: ["toolchain", "4c8g", "hetzner"]
     timeout-minutes: 10
     steps:
       - name: Checkout
         run: |
           git init -q .
           git remote add origin "$FORGEJO_SERVER_URL/$FORGEJO_REPOSITORY.git"
-          git fetch -q --depth 1 origin "$FORGEJO_REF_NAME"
+          git fetch -q --depth 1 origin "$FORGEJO_SHA"
           git checkout -q "$FORGEJO_SHA"
       - name: Download builds
         uses: https://code.forgejo.org/forgejo/download-artifact@d8d0a99033603453ad2255e58720b460a0555e1e # v4

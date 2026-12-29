@@ -1,19 +1,22 @@
 import { expect, test } from "@playwright/test";
 
-import { installTauriShim } from "./support/app";
+import { FIRST_ROUTE_COMPILE_MS, installTauriShim } from "./support/app";
 
 const BLOCKED_LIST = "/settings/account/blocked";
 
 test.beforeEach(async ({ page }) => {
-	await installTauriShim(page);
+	await installTauriShim(page, { platform: "macos" });
 });
 
 test("account settings link to the profile lists", async ({ page }) => {
 	await page.goto("/settings/account");
+	await page
+		.getByRole("link", { name: "Blocked Users" })
+		.waitFor({ timeout: FIRST_ROUTE_COMPILE_MS });
 
 	for (const [name, href] of [
-		["Blocked users", BLOCKED_LIST],
-		["Hidden users", "/settings/account/hidden"],
+		["Blocked Users", BLOCKED_LIST],
+		["Hidden Users", "/settings/account/hidden"],
 	]) {
 		await expect(page.getByRole("link", { name })).toHaveAttribute(
 			"href",
@@ -71,7 +74,7 @@ test("the blocked list comes back to where it was scrolled", async ({
 	page,
 }) => {
 	await page.goto(BLOCKED_LIST);
-	const scroller = page.locator(".overflow-y-auto").first();
+	const scroller = page.locator('[data-slot="subpage-scroller"]');
 	await page.getByRole("switch").first().waitFor({ timeout: 60_000 });
 
 	await scroller.evaluate((node) => node.scrollTo({ top: 400 }));
