@@ -1,16 +1,22 @@
 import { toast } from "svelte-sonner";
 
+import { registerAccountCache } from "#lib/api/account-caches.ts";
 import {
 	blockedKindOf,
 	callMethod,
 	markRequestBlocked,
-} from "$lib/api/methods";
-import { requestBlockedAlertState } from "$lib/api/request-blocked-state.svelte";
+} from "#lib/api/methods.ts";
+import {
+	LASTING_TOAST_CLASS,
+	showPersistentErrorToast,
+} from "#lib/api/persistent-error-toast.ts";
+import { requestBlockedAlertState } from "#lib/api/request-blocked-state.svelte.ts";
 import {
 	clearSessionError,
 	type SessionErrorKind,
 	sessionErrorState,
-} from "$lib/api/session-error-state.svelte";
+} from "#lib/api/session-error-state.svelte.ts";
+import { t } from "#lib/i18n/index.ts";
 
 const STALE_REPORT_MS = 60_000;
 
@@ -72,9 +78,9 @@ class SessionRecovery {
 			return;
 		}
 
-		const health = await callMethod("session_health").catch(() => null);
+		const session = await callMethod("current_session").catch(() => null);
 		if (this.#pending !== pending) return;
-		if (health !== null && !health.stale) {
+		if (session !== null && !session.stale) {
 			this.#pending = null;
 			return;
 		}
@@ -90,6 +96,7 @@ class SessionRecovery {
 				toast.error(report.message, {
 					id: TRANSPORT_TOAST_ID,
 					duration: Number.POSITIVE_INFINITY,
+					class: LASTING_TOAST_CLASS,
 				});
 			}
 			return;
@@ -101,9 +108,9 @@ class SessionRecovery {
 		sessionErrorState.unauthorized = report.unauthorized;
 
 		if (report.kind === "Http" || report.kind === "RateLimited") {
-			toast.error("Can't reach Grindr — retrying", {
+			showPersistentErrorToast({
 				id: TRANSPORT_TOAST_ID,
-				duration: Number.POSITIVE_INFINITY,
+				message: () => t("feedback.sessionRecovery.retrying"),
 			});
 			return;
 		}
@@ -118,3 +125,5 @@ class SessionRecovery {
 }
 
 export const sessionRecovery = new SessionRecovery();
+
+registerAccountCache({ reset: () => toast.dismiss(TRANSPORT_TOAST_ID) });

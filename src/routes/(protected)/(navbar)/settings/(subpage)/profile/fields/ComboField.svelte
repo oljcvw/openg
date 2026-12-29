@@ -1,10 +1,14 @@
 <script lang="ts" generics="T extends string | number">
-	import { XIcon } from "phosphor-svelte";
+	import XIcon from "phosphor-svelte/lib/XIcon";
 	import { tick } from "svelte";
 
-	import Field from "$lib/components/fields/Field.svelte";
-	import * as Combobox from "$lib/components/ui/combobox";
-	import type { Option } from "$lib/util/options";
+	import Field from "#lib/components/fields/Field.svelte";
+	import * as Combobox from "#lib/components/ui/combobox/index.ts";
+	import { formatInteger } from "#lib/i18n/format.ts";
+	import { t } from "#lib/i18n/index.ts";
+	import { softKeyboardVisibility } from "#lib/platform/native-insets.ts";
+	import { RovingFocusState } from "#lib/util/roving-focus-state.svelte.ts";
+	import type { Option } from "#lib/util/options.ts";
 
 	let {
 		label,
@@ -14,7 +18,7 @@
 		resolveLabel,
 		exclude,
 		max,
-		searchPlaceholder = "Search...",
+		searchPlaceholder,
 	}: {
 		label: string;
 		hint?: string;
@@ -23,12 +27,22 @@
 		resolveLabel?: (id: T) => string | undefined;
 		exclude?: (id: T) => T[];
 		max?: number;
-		searchPlaceholder?: string;
+		searchPlaceholder: string;
 	} = $props();
+
+	const REMOVE_KEYS = new Set(["Delete", "Backspace"]);
+	const CHIP_ACTIVATION_KEYS = new Set([...REMOVE_KEYS, "Enter"]);
+
+	const chips = new RovingFocusState({
+		keys: () => values,
+		orientation: "horizontal",
+		wrap: "loop",
+	});
 
 	let searchValue = $state("");
 	let open = $state(false);
 	let inputEl = $state<HTMLInputElement | null>(null);
+	let removalAnnouncement = $state("");
 
 	const filtered = $derived(
 		searchValue.trim() === ""
@@ -84,12 +98,52 @@
 
 	const effectiveHint = $derived.by(() => {
 		if (max === undefined) return hint;
-		const count = `${values.length}/${max} selected`;
-		return atMax ? `${count} · remove one to add another` : count;
+		const params = { count: values.length, max: formatInteger(max) };
+		return atMax
+			? t("settings.profile.combo.selectedAtMax", params)
+			: t("settings.profile.combo.selected", params);
 	});
 
-	function remove(id: T) {
+	async function announceRemoval(id: T) {
+		removalAnnouncement = "";
+		await tick();
+		removalAnnouncement = t("settings.profile.combo.a11y.removed", {
+			label: labelFor(id),
+		});
+	}
+
+	function remove({ id, byKeyboard }: { id: T; byKeyboard: boolean }) {
+		const index = values.indexOf(id);
+		void announceRemoval(id);
 		values = values.filter((value) => value !== id);
+		if (!byKeyboard) return;
+		const neighbor = values[index] ?? values[index - 1];
+		if (neighbor === undefined) inputEl?.focus();
+		else void chips.focus({ key: neighbor });
+	}
+
+	function removeOnKey({ event, id }: { event: KeyboardEvent; id: T }) {
+		if (event.repeat) {
+			if (CHIP_ACTIVATION_KEYS.has(event.key)) event.preventDefault();
+			return;
+		}
+		if (!REMOVE_KEYS.has(event.key)) return;
+		event.preventDefault();
+		remove({ id, byKeyboard: true });
+	}
+
+	function focusLastChipFromEmptyInput(event: KeyboardEvent) {
+		const last = values.at(-1);
+		if (
+			event.key !== "Backspace" ||
+			event.repeat ||
+			inputEl?.value ||
+			last === undefined ||
+			softKeyboardVisibility() === true
+		)
+			return;
+		event.preventDefault();
+		void chips.focus({ key: last });
 	}
 
 	async function clearTypedQuery() {
@@ -104,66 +158,94 @@
 		if (max !== undefined && newValue.length > max) return;
 		values = newValue;
 		searchValue = "";
+		removalAnnouncement = "";
 	}
 </script>
 
 <Field {label} hint={effectiveHint}>
-	{#if selectedChips.length}
-		<div class="flex flex-wrap gap-1.5">
-			{#each selectedChips as chip (chip.id)}
-				<span
-					class="inline-flex items-center gap-1 rounded-full bg-secondary py-1 pr-1.5 pl-3 text-sm text-secondary-foreground"
-				>
-					{chip.label}
-					<button
-						type="button"
-						onclick={() => remove(chip.id)}
-						aria-label="Remove {chip.label}"
-						class="-my-1 grid size-5 place-items-center rounded-full transition-colors hover:bg-foreground/10"
+	{#snippet picker({ labelId })}
+		{#if selectedChips.length}
+			<div
+				role="toolbar"
+				aria-labelledby={labelId}
+				class="flex flex-wrap gap-1.5"
+				{@attach chips.container}
+			>
+				{#each selectedChips as chip (chip.id)}
+					<span
+						class="inline-flex items-center gap-1 rounded-full bg-secondary py-1 pr-1.5 pl-3 text-sm text-secondary-foreground"
 					>
-						<XIcon class="size-3.5" />
-					</button>
-				</span>
-			{/each}
-		</div>
-	{/if}
+						<span translate="no">{chip.label}</span>
+						<button
+							type="button"
+							onclick={(event) =>
+								remove({
+									id: chip.id,
+									byKeyboard: event.detail === 0,
+								})}
+							onkeydown={(event) =>
+								removeOnKey({ event, id: chip.id })}
+							aria-label={t(
+								"settings.profile.combo.a11y.remove",
+								{ label: chip.label },
+							)}
+							class="-my-1 grid size-5 place-items-center rounded-full transition-colors hover:bg-foreground/10"
+							{@attach chips.item(chip.id)}
+						>
+							<XIcon class="size-3.5" />
+						</button>
+					</span>
+				{/each}
+			</div>
+		{/if}
 
-	<Combobox.Root
-		type="multiple"
-		bind:value={
-			() => values.map(String),
-			(newValue: string[]) =>
-				applySelection(
-					newValue.flatMap((value) => valueByString.get(value) ?? []),
-				)
-		}
-		bind:open
-		onOpenChange={(isOpen) => {
-			if (!isOpen) void clearTypedQuery();
-		}}
-	>
-		<div class="relative">
-			<Combobox.Input
-				bind:ref={inputEl}
-				oninput={(event) => (searchValue = event.currentTarget.value)}
-				onclick={() => (open = true)}
-				placeholder={searchPlaceholder}
-				aria-label={label}
-			/>
-			<Combobox.Trigger aria-label="Toggle list" />
-		</div>
+		<Combobox.Root
+			type="multiple"
+			bind:value={
+				() => values.map(String),
+				(newValue: string[]) =>
+					applySelection(
+						newValue.flatMap(
+							(value) => valueByString.get(value) ?? [],
+						),
+					)
+			}
+			bind:open
+			onOpenChange={(isOpen) => {
+				if (!isOpen) void clearTypedQuery();
+			}}
+		>
+			<div class="relative">
+				<Combobox.Input
+					bind:ref={inputEl}
+					oninput={(event) =>
+						(searchValue = event.currentTarget.value)}
+					onclick={() => (open = true)}
+					onkeydown={focusLastChipFromEmptyInput}
+					placeholder={searchPlaceholder}
+					aria-labelledby={labelId}
+				/>
+				<Combobox.Trigger
+					aria-label={t("settings.profile.combo.a11y.toggleList")}
+				/>
+				<span role="status" class="sr-only">{removalAnnouncement}</span>
+			</div>
 
-		<Combobox.Content>
-			{#each filtered as option (option.value)}
-				<Combobox.Item
-					value={String(option.value)}
-					disabled={isDisabled(option.value)}
-				>
-					{option.label}
-				</Combobox.Item>
-			{:else}
-				<Combobox.Empty>No matches</Combobox.Empty>
-			{/each}
-		</Combobox.Content>
-	</Combobox.Root>
+			<Combobox.Content aria-labelledby={labelId}>
+				{#each filtered as option (option.value)}
+					<Combobox.Item
+						value={String(option.value)}
+						disabled={isDisabled(option.value)}
+						translate="no"
+					>
+						{option.label}
+					</Combobox.Item>
+				{:else}
+					<Combobox.Empty>
+						{t("settings.profile.combo.noMatches")}
+					</Combobox.Empty>
+				{/each}
+			</Combobox.Content>
+		</Combobox.Root>
+	{/snippet}
 </Field>

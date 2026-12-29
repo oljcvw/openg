@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   warm:
-    runs-on: ["warm", "hetzner"]
+    runs-on: ["toolchain", "8c16g", "hetzner"]
     timeout-minutes: 50
     steps:
       - name: Build the dependency graph from trusted code and publish the cache
@@ -40,7 +40,7 @@ jobs:
 
           git init -q .
           git remote add origin "$FORGEJO_SERVER_URL/$FORGEJO_REPOSITORY.git"
-          git fetch -q --depth 1 origin "$FORGEJO_REF_NAME"
+          git fetch -q --depth 1 origin "$FORGEJO_SHA"
           git checkout -q "$FORGEJO_SHA"
           git submodule update --init --recursive --quiet
 

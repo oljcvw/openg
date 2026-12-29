@@ -2,9 +2,9 @@
 	import type { ComponentProps, Snippet } from "svelte";
 	import type { ClassValue } from "svelte/elements";
 
-	import * as Dialog from "$lib/components/ui/dialog";
-	import * as Drawer from "$lib/components/ui/drawer";
-	import { cn, type WithoutChildrenOrChild } from "$lib/util/utils.js";
+	import * as Dialog from "#lib/components/ui/dialog/index.ts";
+	import * as Drawer from "#lib/components/ui/drawer/index.ts";
+	import { cn, type WithoutChildrenOrChild } from "#lib/util/utils.ts";
 	import { getResponsiveDialogContext } from "./context.js";
 
 	let {
@@ -14,8 +14,11 @@
 		dialogProps,
 		drawerProps,
 		children,
+		...restProps
 	}: {
 		class?: ClassValue;
+		"data-autofocus"?: true;
+		onCloseAutoFocus?: (event: Event) => void;
 		dialogClass?: ClassValue;
 		drawerClass?: ClassValue;
 		dialogProps?: WithoutChildrenOrChild<
@@ -31,11 +34,27 @@
 </script>
 
 {#if context.desktop}
-	<Dialog.Content class={cn(className, dialogClass)} {...dialogProps}>
+	<Dialog.Content
+		class={cn(className, dialogClass)}
+		{...restProps}
+		{...dialogProps}
+	>
 		{@render children()}
 	</Dialog.Content>
 {:else}
-	<Drawer.Content class={cn(className, drawerClass)} {...drawerProps}>
+	<Drawer.Content
+		class={cn(className, drawerClass)}
+		{...restProps}
+		{...drawerProps}
+		onInteractOutside={(event) => {
+			drawerProps?.onInteractOutside?.(event);
+			context.dismissAttempted();
+		}}
+		onEscapeKeydown={(event) => {
+			drawerProps?.onEscapeKeydown?.(event);
+			context.dismissAttempted();
+		}}
+	>
 		{@render children()}
 	</Drawer.Content>
 {/if}

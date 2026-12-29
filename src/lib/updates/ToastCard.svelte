@@ -2,6 +2,10 @@
 	import XIcon from "phosphor-svelte/lib/XIcon";
 	import type { Component, Snippet } from "svelte";
 
+	import ToastCloseButton from "#lib/components/shared/ToastCloseButton.svelte";
+	import { t } from "#lib/i18n/index.ts";
+	import { activatesWithoutPointer } from "#lib/util/activate-without-pointer.ts";
+
 	let {
 		icon: Icon,
 		title,
@@ -9,6 +13,8 @@
 		tone = "default",
 		onActivate,
 		onCancel,
+		onClose,
+		closeToast,
 		children,
 	}: {
 		icon: Component<{ weight?: "fill"; class?: string }>;
@@ -17,6 +23,8 @@
 		tone?: "default" | "error";
 		onActivate?: () => void;
 		onCancel?: () => void;
+		onClose?: () => void;
+		closeToast?: () => void;
 		children?: Snippet;
 	} = $props();
 
@@ -25,8 +33,13 @@
 	let card = $state<HTMLDivElement | null>(null);
 	let pressedAt: { x: number; y: number } | null = null;
 
+	const close = $derived(onClose ?? closeToast);
 	const surface = $derived([
 		"flex w-full items-center gap-3 rounded-2xl border p-4 text-start",
+		{
+			"pe-14": onClose !== undefined,
+			"can-hover:pe-14": closeToast !== undefined,
+		},
 		tone === "error"
 			? "border-destructive bg-destructive text-background"
 			: "border-border bg-popover",
@@ -58,12 +71,6 @@
 			event.clientY <= box.bottom;
 		if (released) onActivate();
 	}
-
-	function activateOnKey(event: KeyboardEvent): void {
-		if (!onActivate || (event.key !== "Enter" && event.key !== " ")) return;
-		event.preventDefault();
-		onActivate();
-	}
 </script>
 
 {#snippet content()}
@@ -91,7 +98,7 @@
 	{#if onCancel}
 		<button
 			type="button"
-			aria-label="Stop the download"
+			aria-label={t("updates.toasts.a11y.stopDownload")}
 			class="-mr-1 shrink-0 cursor-pointer p-1 text-muted-foreground hover:text-foreground"
 			onpointerdown={(event) => event.stopPropagation()}
 			onclick={onCancel}
@@ -110,7 +117,7 @@
 		onpointerdown={press}
 		onpointerup={release}
 		onpointercancel={() => (pressedAt = null)}
-		onkeydown={activateOnKey}
+		{...activatesWithoutPointer(onActivate)}
 	>
 		{@render content()}
 	</div>
@@ -118,4 +125,7 @@
 	<div bind:this={card} role="status" class={surface}>
 		{@render content()}
 	</div>
+{/if}
+{#if close}
+	<ToastCloseButton onclick={close} />
 {/if}

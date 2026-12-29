@@ -1,8 +1,7 @@
 #!/bin/sh
 set -eu
 
-json_version() { sed -n 's/^[[:space:]]*"version": "\([^"]*\)".*/\1/p' "$1" | head -1; }
-toml_version() { sed -n 's/^version = "\([^"]*\)".*/\1/p' "$1" | head -1; }
+. ci/version.sh
 
 tauri=$(json_version src-tauri/tauri.conf.json)
 package=$(json_version package.json)
@@ -22,6 +21,11 @@ case "$tauri" in
 	echo "building development version $tauri, this artifact must never be released"
 	;;
 *)
+	news=$(sed -n '1s/^open-grind (\([^)]*\)).*/\1/p' ci/linux/NEWS.Debian)
+	if [ "$news" != "$(deb_version "$tauri")" ]; then
+		echo "ci/linux/NEWS.Debian starts with '$news', add an entry for $(deb_version "$tauri") first" >&2
+		exit 1
+	fi
 	echo "building release version $tauri"
 	;;
 esac

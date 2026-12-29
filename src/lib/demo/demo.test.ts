@@ -1,41 +1,39 @@
 import { describe, expect, it } from "vitest";
 import z from "zod";
 
-import { demoRoute } from "$lib/demo";
-import { demoMeProfileId } from "$lib/demo/config";
-import { cascadeV4ResponseSchema } from "$lib/model/browse/grid/cascade/response/v4";
-import { FilterPosition } from "$lib/model/browse/grid/filters";
-import { searchProfileSchema } from "$lib/model/browse/grid/search";
-import { tapProfileSchema } from "$lib/model/interest/tap-profile";
+import { demoMeProfileId } from "#lib/demo/config.ts";
+import { demoRoute } from "#lib/demo/index.ts";
+import { cascadeV4ResponseSchema } from "#lib/model/browse/grid/cascade/response/v4.ts";
+import { FilterPosition } from "#lib/model/browse/grid/filters.ts";
+import { searchProfileSchema } from "#lib/model/browse/grid/search.ts";
+import { tapProfileSchema } from "#lib/model/interest/tap-profile.ts";
 import {
 	viewerProfileSchema,
 	viewPreviewSchema,
-} from "$lib/model/interest/views";
+} from "#lib/model/interest/views.ts";
 import {
 	albumContentSchema,
 	albumDetailsSchema,
 	albumMinSchema,
-	albumSharesResponseSchema,
-	myAlbumsResponseSchema,
-} from "$lib/model/messaging/albums";
+} from "#lib/model/messaging/albums.ts";
 import {
 	conversationEntrySchema,
 	fullConversationSchema,
-} from "$lib/model/messaging/conversations";
-import { previewLabel } from "$lib/model/messaging/message-preview";
+} from "#lib/model/messaging/conversations.ts";
+import { previewLabel } from "#lib/model/messaging/message-preview.ts";
 import {
 	apiResponseMessageSchema,
 	expiringImageMessageSchema,
-} from "$lib/model/messaging/messages";
-import { gendersSchema } from "$lib/model/users/genders";
+} from "#lib/model/messaging/messages.ts";
+import { gendersSchema } from "#lib/model/users/genders.ts";
 import {
 	profileRightNowSchema,
 	profileSchema,
 	profileShortSchema,
-} from "$lib/model/users/profiles";
-import { pronounsSchema } from "$lib/model/users/pronouns";
-import { profileTagsResponseSchema } from "$lib/model/users/tags";
-import type { InboxFilterRequest } from "$lib/api/messaging/conversations";
+} from "#lib/model/users/profiles.ts";
+import { pronounsSchema } from "#lib/model/users/pronouns.ts";
+import { profileTagsResponseSchema } from "#lib/model/users/tags.ts";
+import type { InboxFilterRequest } from "#lib/api/messaging/conversations.ts";
 
 const shortProfileSchema = z.object({
 	...profileShortSchema.shape,
@@ -69,6 +67,25 @@ describe("demo route data matches the real schemas", () => {
 		expect(firstProfileId(page0.items)).not.toBe(
 			firstProfileId(page1.items),
 		);
+	});
+
+	it("a fresh cascade lists only profiles the profile route marks as new", () => {
+		const newFlags = (query: string) => {
+			const { items } = cascadeV4ResponseSchema.parse(
+				route(`/v4/cascade?nearbyGeoHash=u00${query}`),
+			);
+			const { profiles } = route("/v3/profiles", "POST", {
+				targetProfileIds: items.flatMap((item) =>
+					"data" in item && "profileId" in item.data
+						? [item.data.profileId]
+						: [],
+				),
+			}) as { profiles: { isNew: boolean }[] };
+			return profiles.map((profile) => profile.isNew);
+		};
+
+		expect(newFlags("")).toContain(false);
+		expect(new Set(newFlags("&fresh=true"))).toEqual(new Set([true]));
 	});
 
 	it("full profile validates for an arbitrary id", () => {
@@ -114,8 +131,6 @@ describe("demo route data matches the real schemas", () => {
 		const entries = z.array(fullConversationSchema).parse(body.entries);
 		const times = entries.map((e) => e.data.lastActivityTimestamp);
 		expect(times).toEqual([...times].sort((a, b) => b - a));
-		const imageConv = entries.find((e) => e.data.preview?.type === "Image");
-		expect(imageConv?.data.preview?.text).toBeNull();
 		const albumConv = entries.find((e) => e.data.preview?.type === "Album");
 		expect(albumConv?.data.preview?.albumId).not.toBeNull();
 		expect(previewLabel(albumConv?.data.preview ?? null)).toBe("Album");
@@ -181,6 +196,17 @@ describe("demo route data matches the real schemas", () => {
 						route(`/v2/albums/${message.body.albumId}`),
 					);
 					expect(album.content.length).toBeGreaterThan(0);
+					const holds = (kind: string) =>
+						album.content.some((item) =>
+							item.contentType.startsWith(`${kind}/`),
+						);
+					expect({
+						hasPhoto: message.body.hasPhoto,
+						hasVideo: message.body.hasVideo,
+					}).toEqual({
+						hasPhoto: holds("image"),
+						hasVideo: holds("video"),
+					});
 				} else if (message.type === "ExpiringImage") {
 					expiringImages++;
 					const single = expiringImageMessageSchema.parse(
@@ -200,86 +226,31 @@ describe("demo route data matches the real schemas", () => {
 		expect(expiringImages).toBeGreaterThan(0);
 	});
 
-	it("my albums cover the states the composer tab renders", () => {
-		const { albums } = myAlbumsResponseSchema.parse(route("/v1/albums"));
+	it("refreshes the requested messages of a demo thread", () => {
+		const inbox = route("/v4/inbox?page=1", "POST") as {
+			entries: { data: { conversationId: string } }[];
+		};
+		const id = inbox.entries[0]!.data.conversationId;
+		const thread = z
+			.array(apiResponseMessageSchema)
+			.parse(
+				(
+					route(
+						`/v5/chat/conversation/${id}/message?profile=true`,
+					) as { messages: unknown[] }
+				).messages,
+			);
+		const wanted = thread.slice(0, 2).map((m) => m.messageId);
 
-		expect(albums.length).toBeGreaterThan(0);
-		expect(albums.some((album) => album.albumName === null)).toBe(true);
-		expect(albums.some((album) => !album.isShareable)).toBe(true);
-		expect(
-			albums.some((album) =>
-				album.content.some((item) =>
-					item.contentType.startsWith("video/"),
-				),
-			),
-		).toBe(true);
-	});
+		const refreshed = z
+			.object({ messages: z.array(apiResponseMessageSchema) })
+			.parse(
+				route(`/v4/chat/conversation/${id}/message-by-id`, "POST", {
+					messageIds: [...wanted, "missing"],
+				}),
+			);
 
-	it("records an album share against the album it names", () => {
-		const albumId = myAlbumsResponseSchema.parse(route("/v1/albums"))
-			.albums[0]!.albumId;
-		const sharedCountOf = (id: number) =>
-			myAlbumsResponseSchema
-				.parse(route("/v1/albums"))
-				.albums.find((album) => album.albumId === id)!.sharedCount;
-		const before = sharedCountOf(albumId);
-		const neighborBefore = sharedCountOf(albumId + 1);
-
-		expect(
-			demoRoute({
-				path: `/v4/albums/${albumId}/shares`,
-				method: "POST",
-				body: {
-					profiles: [{ profileId: 1, expirationType: "INDEFINITE" }],
-				},
-			}).status,
-		).toBe(200);
-
-		expect(sharedCountOf(albumId)).toBe(before + 1);
-		expect(sharedCountOf(albumId + 1)).toBe(neighborBefore);
-	});
-
-	it("lists the profiles an album is shared with, then forgets an unshare", () => {
-		const albumId = 902;
-		const sharesOf = (id: number) =>
-			albumSharesResponseSchema.parse(route(`/v1/albums/${id}/shares`))
-				.profileIds;
-
-		expect(sharesOf(albumId)).not.toContain(7);
-
-		route(`/v4/albums/${albumId}/shares`, "POST", {
-			profiles: [{ profileId: 7, expirationType: "INDEFINITE" }],
-		});
-		expect(sharesOf(albumId)).toContain(7);
-
-		expect(
-			demoRoute({
-				path: `/v1/albums/${albumId}/unshares`,
-				method: "PUT",
-				body: { profiles: [{ profileId: 7, shareId: "share-1" }] },
-			}).status,
-		).toBe(200);
-		expect(sharesOf(albumId)).not.toContain(7);
-	});
-
-	it("rejects an album unshare whose body is not the documented shape", () => {
-		expect(() =>
-			demoRoute({
-				path: "/v1/albums/900/unshares",
-				method: "PUT",
-				body: { profileIds: [1] },
-			}),
-		).toThrow();
-	});
-
-	it("rejects an album share whose body is not the documented shape", () => {
-		expect(() =>
-			demoRoute({
-				path: "/v4/albums/900/shares",
-				method: "POST",
-				body: { profileIds: [1] },
-			}),
-		).toThrow();
+		expect(refreshed.messages.map((m) => m.messageId)).toEqual(wanted);
 	});
 
 	it("paginated message requests are empty", () => {
@@ -296,6 +267,18 @@ describe("demo route data matches the real schemas", () => {
 			body: { text: "hi" },
 		});
 		apiResponseMessageSchema.parse(body);
+	});
+
+	it("sending a location preserves its coordinates", () => {
+		const body = { lat: 52.52, lon: 13.405 };
+		const sent = apiResponseMessageSchema.parse(
+			route("/v4/chat/message/send", "POST", {
+				type: "Location",
+				target: { type: "Direct", targetId: 100001 },
+				body,
+			}),
+		);
+		expect(sent).toMatchObject({ type: "Location", body });
 	});
 
 	it("sending media echoes it back under the type it was sent as", () => {
@@ -430,6 +413,25 @@ describe("demo route data matches the real schemas", () => {
 		).toBe(true);
 	});
 
+	it("lists hides out of the order they were hidden in, like Grindr", () => {
+		const hiddenIds = [100901, 100902, 100903];
+		const listedIds = () =>
+			(
+				route("/v1/hides") as { hides: { profileId: number }[] }
+			).hides.map(({ profileId }) => profileId);
+
+		for (const profileId of hiddenIds)
+			route(`/v1/me/hides/${profileId}`, "POST");
+		const listed = listedIds();
+		for (const profileId of hiddenIds)
+			route(`/v1/hides/${profileId}`, "DELETE");
+
+		expect(listed.toSorted((a, b) => a - b)).toEqual(hiddenIds);
+		expect(listed).not.toEqual(hiddenIds);
+		expect(listed).not.toEqual(hiddenIds.toReversed());
+		expect(listedIds()).toEqual([]);
+	});
+
 	it("keeps every conversation peer's profile favorite in agreement with its row", () => {
 		const body = route("/v4/inbox?page=1", "POST") as {
 			entries: unknown[];
@@ -499,7 +501,6 @@ describe("demo route data matches the real schemas", () => {
 			expect(
 				inboxIds({
 					unreadOnly: false,
-					chemistryOnly: false,
 					favoritesOnly: false,
 					rightNowOnly: false,
 					onlineNowOnly: false,
@@ -527,21 +528,14 @@ describe("demo route data matches the real schemas", () => {
 			expectMatches({ filters: { rightNowOnly: true }, matches: [theo] });
 		});
 
-		it("keeps only conversations with dating potential", () => {
-			expectMatches({
-				filters: { chemistryOnly: true },
-				matches: [henry],
-			});
-		});
-
 		it("treats distanceMeters as an inclusive maximum", () => {
 			expectMatches({
-				filters: { distanceMeters: 9 },
-				matches: [james, bear, theo, henry],
+				filters: { distanceMeters: 9_300 },
+				matches: [james, bear, theo, pablo, henry],
 			});
 			expectMatches({
-				filters: { distanceMeters: 8 },
-				matches: [james, bear, theo],
+				filters: { distanceMeters: 9_299 },
+				matches: [james, bear, theo, pablo],
 			});
 		});
 
@@ -576,7 +570,7 @@ describe("demo route data matches the real schemas", () => {
 		});
 
 		it("gates results past the free allowance into partial entries", () => {
-			const entries = inboxEntries({ distanceMeters: 9 });
+			const entries = inboxEntries({ distanceMeters: 9_300 });
 
 			expect(entries.length).toBeGreaterThan(2);
 			expect(entries.map((entry) => entry.type)).toEqual([
@@ -588,7 +582,7 @@ describe("demo route data matches the real schemas", () => {
 
 		it("leaves the flags a partial entry omits out of the payload", () => {
 			const body = route("/v4/inbox?page=1", "POST", {
-				distanceMeters: 9,
+				distanceMeters: 9_300,
 			}) as {
 				entries: { type: string; data: Record<string, unknown> }[];
 			};

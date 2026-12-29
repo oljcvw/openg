@@ -1,13 +1,117 @@
-import type { CDPSession, Page } from "@playwright/test";
+import {
+	type CDPSession,
+	expect,
+	type Locator,
+	type Page,
+	type test,
+} from "@playwright/test";
 
-export const DEMO_CONVERSATION = "/chat/100001:123456000";
+import type { SupportedPlatform } from "../../src/lib/platform/os";
+import { serveDemoImages } from "./media";
+
+export const DEMO_CONVERSATION_ID = "100001:123456000";
+export const DEMO_CONVERSATION = `/chat/${DEMO_CONVERSATION_ID}`;
+export const MESSAGE_ROW = '[role="article"]';
+// only an incoming row pads its end, and only incoming rows swipe rightward
+export const INCOMING_ROW = `${MESSAGE_ROW}.pe-3`;
+export const EXPIRING_IMAGE = '[data-slot="expiring-image-message"]';
+export const EXPIRED_IMAGE = '[data-slot="expiring-image-message-expired"]';
+export const EXPIRING_VIDEO = '[data-slot="video-message"]';
 export const DEMO_GEOHASH = "u33dc0cpgp00";
+export const FIRST_ROUTE_COMPILE_MS = 120_000;
+export const CLASSIC_SCROLLBARS: Parameters<typeof test.use>[0] = {
+	launchOptions: ({ launchOptions }, use) =>
+		use({ ...launchOptions, ignoreDefaultArgs: ["--hide-scrollbars"] }),
+};
+
+export const backLink = (page: Page) =>
+	page.getByRole("link", { name: "Back", exact: true });
+export const meTab = (page: Page) =>
+	page.getByRole("link", { name: "Me", exact: true });
+
+export const pathname = (page: Page) => page.evaluate(() => location.pathname);
+export const historyDepth = (page: Page) => page.evaluate(() => history.length);
+export const historyEntries = (page: Page) =>
+	page.evaluate(() => ({
+		index: navigation.currentEntry!.index,
+		paths: navigation
+			.entries()
+			.map((entry) => (entry.url ? new URL(entry.url).pathname : "")),
+	}));
+
+export function fontLoaded(target: Locator): Promise<void> {
+	return target.evaluate(async (node) => {
+		const { fontStyle, fontWeight, fontSize, fontFamily } =
+			getComputedStyle(node);
+		await document.fonts.load(
+			`${fontStyle} ${fontWeight} ${fontSize} ${fontFamily}`,
+			node.textContent ?? "",
+		);
+	});
+}
+
+export function afterTwoFrames(page: Page): Promise<void> {
+	return page.evaluate(
+		() =>
+			new Promise<void>((resolve) =>
+				requestAnimationFrame(() =>
+					requestAnimationFrame(() => resolve()),
+				),
+			),
+	);
+}
+
+export function animationsFinished(
+	layer: Locator,
+	{ subtree = false } = {},
+): Promise<unknown> {
+	return layer.evaluate(
+		(element, subtree) =>
+			Promise.all(
+				element
+					.getAnimations({ subtree })
+					.map(({ finished }) => finished),
+			),
+		subtree,
+	);
+}
 
 declare global {
 	interface Window {
+		__backSwipeArms?: boolean[];
+		__backSwipeEdgeZones?: string[];
+		__capturedInvokes?: Record<string, unknown[]>;
 		__emitTauriEvent?: (event: string, payload: unknown) => void;
-		__openedUrls?: string[];
+		__rendered?: Record<string, boolean>;
 	}
+}
+
+export async function watchRendered(
+	page: Page,
+	{ selector }: { selector: string },
+): Promise<() => Promise<boolean>> {
+	await page.evaluate((selector) => {
+		const rendered = (window.__rendered ??= {});
+		rendered[selector] = false;
+		new MutationObserver((records) => {
+			const added = records.flatMap((record) => [...record.addedNodes]);
+			if (
+				added.some(
+					(node) =>
+						node instanceof Element &&
+						(node.matches(selector) ||
+							node.querySelector(selector) !== null),
+				)
+			) {
+				rendered[selector] = true;
+			}
+		}).observe(document.body, { subtree: true, childList: true });
+	}, selector);
+	return () =>
+		page.evaluate(
+			(selector) => window.__rendered?.[selector] === true,
+			selector,
+		);
 }
 
 type TauriInternals = {
@@ -54,22 +158,128 @@ export async function installEventInjection(page: Page): Promise<void> {
 	});
 }
 
+export function emitTauriEvent(
+	page: Page,
+	{ event, payload }: { event: string; payload: unknown },
+): Promise<void> {
+	return page.evaluate(
+		([name, data]) => window.__emitTauriEvent?.(name, data),
+		[event, payload] as const,
+	);
+}
+
+export function emitMessageSent(page: Page, payload: unknown): Promise<void> {
+	return emitTauriEvent(page, {
+		event: "grindr:chat_v1_message_sent",
+		payload: {
+			type: "chat.v1.message_sent",
+			notificationId: null,
+			ref: null,
+			payload,
+		},
+	});
+}
+
+type MessageEnvelope = {
+	messageId: string;
+	conversationId: string;
+	senderId: number;
+	timestamp: number;
+};
+
+export function expiringImageMessage({
+	envelope,
+	spent = false,
+}: {
+	envelope: MessageEnvelope;
+	spent?: boolean;
+}) {
+	return {
+		type: "ExpiringImage",
+		body: {
+			mediaId: 910_900,
+			width: 600,
+			height: 800,
+			url: spent
+				? null
+				: "https://picsum.photos/seed/expiring-image/600/800",
+			duration: 10_000,
+			viewsRemaining: spent ? 0 : 1,
+			expiresAt: envelope.timestamp + 86_400_000,
+			viewed: spent,
+		},
+		...envelope,
+	};
+}
+
+export function expiringVideoMessage({
+	envelope,
+}: {
+	envelope: MessageEnvelope;
+}) {
+	return {
+		type: "Video",
+		body: {
+			mediaId: 900_001,
+			url: "https://cdns.grindr.com/videos/chat/clip.mp4",
+			contentType: "video/mp4",
+			length: 8000,
+			maxViews: 2,
+			viewsRemaining: 2,
+			looping: false,
+		},
+		...envelope,
+	};
+}
+
+export async function captureInvokes(page: Page, command: string) {
+	await page.evaluate((watched) => {
+		if (!window.__capturedInvokes) {
+			const captured: Record<string, unknown[]> = {};
+			window.__capturedInvokes = captured;
+			const internals = (
+				window as unknown as { __TAURI_INTERNALS__: TauriInternals }
+			).__TAURI_INTERNALS__;
+			const passThrough = internals.invoke;
+			internals.invoke = (cmd, args, opts) => {
+				captured[cmd]?.push(args ?? null);
+				return passThrough(cmd, args, opts);
+			};
+		}
+		window.__capturedInvokes[watched] = [];
+	}, command);
+	return () =>
+		page.evaluate(
+			(watched) => window.__capturedInvokes?.[watched] ?? [],
+			command,
+		);
+}
+
 export async function captureOpenedUrls(page: Page) {
-	await page.evaluate(() => {
+	const opened = await captureInvokes(page, "plugin:opener|open_url");
+	return async () =>
+		(await opened()).map((args) => (args as { url: string }).url);
+}
+
+export async function offerDisguises(
+	page: Page,
+	{ presets }: { presets: { id: string; name: string }[] },
+): Promise<void> {
+	await page.addInitScript((offered) => {
 		const internals = (
 			window as unknown as { __TAURI_INTERNALS__: TauriInternals }
 		).__TAURI_INTERNALS__;
 		const passThrough = internals.invoke;
-		const opened: string[] = [];
-		window.__openedUrls = opened;
-		internals.invoke = (cmd, args, opts) => {
-			if (cmd === "plugin:opener|open_url") {
-				opened.push((args as { url: string }).url);
-			}
-			return passThrough(cmd, args, opts);
-		};
-	});
-	return () => page.evaluate(() => window.__openedUrls);
+		internals.invoke = (cmd, args, opts) =>
+			cmd === "disguise_state"
+				? Promise.resolve({
+						available: true,
+						current: "original",
+						presets: offered,
+						renameNeedsAdmin: false,
+					})
+				: passThrough(cmd, args, opts);
+	}, presets);
 }
 
 export function flownIn(page: Page, button: string): Promise<unknown> {
@@ -87,79 +297,107 @@ export function flownIn(page: Page, button: string): Promise<unknown> {
 }
 
 export const GRID_READY_SELECTOR = '[aria-label="All filters"]';
+export const GRID_SCROLLER = '[data-slot="grid-scroller"]';
 
 export async function ensureGridLocation(page: Page): Promise<void> {
 	const allFilters = page.locator(GRID_READY_SELECTOR);
 	if ((await allFilters.count()) === 0) {
-		// tinykeys reads navigator.platform, so the CI runner wants Control
-		await page.keyboard.press("ControlOrMeta+k");
-		const palette = page.getByRole("combobox");
-		await palette.waitFor();
-		await palette.fill(`@${DEMO_GEOHASH}`);
-		await page
-			.locator(`[role="option"][data-value="@${DEMO_GEOHASH}"]`)
-			.waitFor();
-		await page.keyboard.press("Enter");
+		await Promise.all([
+			page.waitForEvent("framenavigated", {
+				predicate: (frame) => frame === page.mainFrame(),
+			}),
+			// tinykeys reads navigator.platform, so the CI runner wants Control
+			runPaletteCommand(page, `@${DEMO_GEOHASH}`),
+		]);
+		await page.getByRole("combobox").waitFor({ state: "detached" });
 	}
 	await allFilters.waitFor({ timeout: 60_000 });
 }
 
-// The platform decides which wheel path the app takes: "macos" (the
-// default) runs the gesture-phase bridge, anything else the scroller rail.
+export async function openGrid(page: Page): Promise<void> {
+	await page.goto("/");
+	await page
+		.locator("nav a")
+		.first()
+		.waitFor({ timeout: FIRST_ROUTE_COMPILE_MS });
+	await ensureGridLocation(page);
+}
+
+export async function commandCenterShortcut(page: Page): Promise<string> {
+	const platform = await page.evaluate(() => navigator.platform);
+	return /Mac|iPod|iPhone|iPad/.test(platform) ? "Meta+k" : "Control+k";
+}
+
+export async function runPaletteCommand(
+	page: Page,
+	command: string,
+): Promise<void> {
+	await page.keyboard.press(await commandCenterShortcut(page));
+	const palette = page.getByRole("combobox");
+	await palette.waitFor();
+	await palette.fill(command);
+	await page
+		.locator(
+			`[role="option"][data-value="${command}"][aria-selected="true"]`,
+		)
+		.waitFor();
+	await page.keyboard.press("Enter");
+}
+
 export async function installTauriShim(
 	page: Page,
-	{ platform = "macos" } = {},
+	{
+		platform,
+		demoImages = true,
+	}: { platform: SupportedPlatform; demoImages?: boolean },
 ): Promise<void> {
+	if (demoImages) await serveDemoImages(page.context());
 	await page.addInitScript((platformName: string) => {
-		interface FsArgs {
-			path?: string;
-			oldPath?: string;
-			newPath?: string;
-		}
-		interface InvokeOptions {
-			headers?: Record<string, string>;
+		interface AppDataArgs {
+			file?: string;
+			content?: string;
 		}
 
 		const files = new Map<string, Uint8Array>();
+		let menuResources = 0;
 
-		const invoke = (
-			cmd: string,
-			args?: unknown,
-			opts?: unknown,
-		): unknown => {
-			const fs = (args ?? {}) as FsArgs;
-			const headers = ((opts ?? {}) as InvokeOptions).headers ?? {};
+		const invoke = (cmd: string, args?: unknown): unknown => {
+			const { file = "", content = "" } = (args ?? {}) as AppDataArgs;
 
-			if (cmd === "plugin:path|resolve_directory") return "/appdata";
 			if (cmd.startsWith("plugin:event|")) return null;
-			if (cmd === "plugin:fs|exists") return files.has(fs.path ?? "");
-			if (cmd === "plugin:fs|read_file") {
-				const data = files.get(fs.path ?? "");
-				if (!data) throw new Error("ENOENT");
-				return data;
-			}
-			if (cmd === "plugin:fs|mkdir") return null;
-			if (cmd === "plugin:fs|rename") {
-				const data = files.get(fs.oldPath ?? "");
-				if (data) files.set(fs.newPath ?? "", data);
-				files.delete(fs.oldPath ?? "");
+			if (cmd === "set_back_swipe_armed") {
+				const { armed, edgeZone } = args as {
+					armed: boolean;
+					edgeZone: string;
+				};
+				(window.__backSwipeArms ??= []).push(armed);
+				(window.__backSwipeEdgeZones ??= []).push(edgeZone);
 				return null;
 			}
-			if (cmd === "plugin:fs|write_file") {
-				const path = decodeURIComponent(headers.path ?? fs.path ?? "");
+			if (cmd === "plugin:menu|new") {
+				menuResources += 1;
+				return [menuResources, `menu-${menuResources}`];
+			}
+			if (cmd === "read_app_data") {
+				return files.get(file)?.slice().buffer ?? null;
+			}
+			if (cmd === "write_app_data") {
 				files.set(
-					path,
-					args instanceof Uint8Array ? args : new Uint8Array(),
+					file,
+					Uint8Array.from(atob(content), (char) =>
+						char.charCodeAt(0),
+					),
 				);
+				return null;
+			}
+			if (cmd === "remove_app_data") {
+				files.delete(file);
 				return null;
 			}
 			return null;
 		};
 
 		Object.assign(window, {
-			// the real runtime defines this; isTauri() reads it, and the
-			// wheel-input mode hangs off isTauri()
-			isTauri: true,
 			__TAURI_OS_PLUGIN_INTERNALS__: {
 				eol: "\n",
 				platform: platformName,
@@ -177,8 +415,8 @@ export async function installTauriShim(
 					currentWindow: { label: "main" },
 					currentWebview: { label: "main" },
 				},
-				invoke: (cmd: string, args?: unknown, opts?: unknown) =>
-					Promise.resolve(invoke(cmd, args, opts)),
+				invoke: (cmd: string, args?: unknown) =>
+					Promise.resolve(invoke(cmd, args)),
 			},
 		});
 	}, platform);
@@ -210,6 +448,10 @@ export class TrustedTouch {
 		return this.send("touchEnd", []);
 	}
 
+	cancel() {
+		return this.send("touchCancel", []);
+	}
+
 	async drag(
 		page: Page,
 		from: { x: number; y: number },
@@ -226,6 +468,40 @@ export class TrustedTouch {
 		}
 		if (release) await this.end();
 	}
+}
+
+function hitCenter(target: Locator): Promise<{ x: number; y: number } | null> {
+	return target.evaluate((element) => {
+		const { x, y, width, height } = element.getBoundingClientRect();
+		const center = { x: x + width / 2, y: y + height / 2 };
+		return element.contains(document.elementFromPoint(center.x, center.y))
+			? center
+			: null;
+	});
+}
+
+export async function hoverPen({
+	page,
+	target,
+}: {
+	page: Page;
+	target: Locator;
+}): Promise<void> {
+	await expect
+		.poll(() => hitCenter(target), {
+			message: "the pen target is the topmost element at its center",
+		})
+		.not.toBeNull();
+	const center = await hitCenter(target);
+	if (center === null) throw new Error("The pen target lost its center");
+	const pen = await page.context().newCDPSession(page);
+	await pen.send("Input.dispatchMouseEvent", {
+		type: "mouseMoved",
+		...center,
+		pointerType: "pen",
+		buttons: 0,
+	});
+	await pen.detach();
 }
 
 // One continuous gesture stream with a single lift, the shape a real trackpad
@@ -246,6 +522,21 @@ export async function trackpadSwipe(
 		gestureSourceType: "mouse",
 	} as never);
 	await cdp.detach();
+}
+
+export function holdPagerAt(
+	pager: Locator,
+	{ progress }: { progress: number },
+): Promise<void> {
+	return pager.evaluate((node, heldAt) => {
+		window.dispatchEvent(
+			new TouchEvent("touchstart", {
+				touches: [new Touch({ identifier: 0, target: node })],
+			}),
+		);
+		node.style.scrollSnapType = "none";
+		node.scrollLeft = Math.round(node.clientWidth * heldAt);
+	}, progress);
 }
 
 export async function wheel(

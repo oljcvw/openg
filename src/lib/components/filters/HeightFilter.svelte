@@ -1,46 +1,61 @@
 <script lang="ts">
-	import { getPreferencesSnapshot } from "$lib/app-data/preferences.svelte";
-	import FilterDropdown from "$lib/components/filters/FilterDropdown.svelte";
-	import { Slider } from "$lib/components/ui/slider";
+	import { preferencesSnapshot } from "#lib/app-data/preferences.svelte.ts";
+	import FilterDropdown from "#lib/components/filters/FilterDropdown.svelte";
+	import { Slider } from "#lib/components/ui/slider/index.ts";
+	import { formatRange } from "#lib/i18n/format.ts";
+	import { t } from "#lib/i18n/index.ts";
 	import {
 		HEIGHT_CM_MAX,
 		HEIGHT_CM_MIN,
-	} from "$lib/model/browse/grid/filters";
-	import { formatHeight } from "$lib/util/units";
+		rangeBoundTexts,
+	} from "#lib/model/browse/grid/filters.ts";
+	import { formatHeight } from "#lib/util/units.ts";
+	import { HEIGHT_STOPS, storedAfterMove } from "./unit-stops";
 
 	let {
 		checked = $bindable(),
 		value = $bindable(),
 	}: { checked: boolean; value: number[] } = $props();
 
-	const units = $derived(getPreferencesSnapshot().units);
-	const min = $derived(value[0] ?? HEIGHT_CM_MIN);
-	const max = $derived(value[1] ?? HEIGHT_CM_MAX);
+	const units = $derived(preferencesSnapshot().units);
+	const stops = $derived(HEIGHT_STOPS[units]);
+	const shown = $derived(value.map((heightCm) => stops.toStop(heightCm)));
+	const [minText, maxText] = $derived(
+		rangeBoundTexts({
+			floor: HEIGHT_CM_MIN,
+			ceiling: HEIGHT_CM_MAX,
+			range: value,
+			format: formatHeight,
+			units,
+		}),
+	);
 </script>
 
 <div class="block w-full space-y-3">
 	<FilterDropdown
 		id="height"
-		label="Height"
+		label={t("common.filters.height.label")}
 		bind:checked
-		endLabel={`${min === HEIGHT_CM_MIN ? "No min" : formatHeight(min, units)} - ${
-			max === HEIGHT_CM_MAX ? "No max" : formatHeight(max, units)
-		}`}
+		endLabel={formatRange({ min: minText, max: maxText })}
 		contentClass="ps-7 h-6"
 	>
 		<Slider
 			type="multiple"
 			bind:value={
-				() => value,
-				(v: number[]) => {
+				() => shown,
+				(moved: number[]) => {
 					checked = true;
-					value = v;
+					value = storedAfterMove({ stops, stored: value, moved });
 				}
 			}
-			min={HEIGHT_CM_MIN}
-			max={HEIGHT_CM_MAX}
+			min={stops.first}
+			max={stops.last}
 			step={1}
-			thumbLabels={["Minimum height", "Maximum height"]}
+			thumbValueTexts={[minText, maxText]}
+			thumbLabels={[
+				t("browse.filters.height.a11y.minimum"),
+				t("browse.filters.height.a11y.maximum"),
+			]}
 		/>
 	</FilterDropdown>
 </div>

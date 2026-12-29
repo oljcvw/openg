@@ -1,6 +1,11 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { DEMO_CONVERSATION, installTauriShim } from "./support/app";
+import {
+	backLink,
+	DEMO_CONVERSATION,
+	historyEntries,
+	installTauriShim,
+} from "./support/app";
 import { AVATAR_HOST, CHAT_MEDIA_HOST, serveImages } from "./support/media";
 
 const DEMO_PROFILE = "/profile/100001";
@@ -8,10 +13,6 @@ const BROWSE_URL = /\/$/;
 const PROFILE_SCROLLER = '[data-slot="profile-scroller"]';
 const CORNER_GAP = 12;
 const CUTOUT = 24;
-
-function backLink(page: Page) {
-	return page.getByRole("link", { name: "Back", exact: true });
-}
 
 async function openProfileDirectly(page: Page): Promise<void> {
 	await page.goto(DEMO_PROFILE);
@@ -33,12 +34,14 @@ test.beforeEach(async ({ page }) => {
 	test.setTimeout(180_000);
 	await serveImages(page, CHAT_MEDIA_HOST);
 	await serveImages(page, AVATAR_HOST);
-	await installTauriShim(page);
+	await installTauriShim(page, { platform: "macos" });
 });
 
 test("returns to the screen the profile was opened from", async ({ page }) => {
 	await page.goto(DEMO_CONVERSATION);
-	const profileLink = page.locator(`a[href="${DEMO_PROFILE}"]`).first();
+	const profileLink = page
+		.locator(`a[href="${DEMO_PROFILE}"]:visible`)
+		.first();
 	await profileLink.waitFor({ timeout: 120_000 });
 	await profileLink.click();
 	await page.getByLabel("Profile menu").waitFor({ timeout: 30_000 });
@@ -52,19 +55,25 @@ test("returns to the screen the profile was opened from", async ({ page }) => {
 	).toBe(true);
 });
 
-test("opens Browse when the profile was the first screen", async ({ page }) => {
+test("opens Browse in place of a profile that was the first screen", async ({
+	page,
+}) => {
 	await openProfileDirectly(page);
 
 	await backLink(page).click();
 
 	await expect(page).toHaveURL(BROWSE_URL);
+	expect(
+		await historyEntries(page),
+		"Browse replaced the profile instead of stacking on it",
+	).toEqual({ index: 0, paths: ["/"] });
 });
 
 test("opens Browse after coming back to a profile that was the first screen", async ({
 	page,
 }) => {
 	await openProfileDirectly(page);
-	await page.getByRole("link", { name: "Write a message..." }).click();
+	await page.getByRole("link", { name: "Write a message…" }).click();
 	await expect(page).toHaveURL(/\/chat\//);
 	await page.goBack();
 	await page.getByLabel("Profile menu").waitFor({ timeout: 30_000 });
@@ -150,8 +159,8 @@ test("clears a side cutout", async ({ page }) => {
 test("goes back from the hidden version of the profile", async ({ page }) => {
 	await openProfileDirectly(page);
 	await page.getByLabel("Profile menu").click();
-	await page.getByRole("menuitem", { name: "Hide profile" }).click();
-	await expect(page.getByText("You hid this profile.")).toBeVisible();
+	await page.getByRole("menuitem", { name: "Hide user" }).click();
+	await expect(page.getByText("You have hidden this user")).toBeVisible();
 
 	await backLink(page).click();
 

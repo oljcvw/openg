@@ -4,11 +4,13 @@
 	import QuestionMarkIcon from "phosphor-svelte/lib/QuestionMarkIcon";
 	import { Tween } from "svelte/motion";
 
-	import clippy from "$lib/assets/clippy.avif";
-	import { Button } from "$lib/components/ui/button";
-	import * as Empty from "$lib/components/ui/empty";
-	import Link from "$lib/components/ui/link/Link.svelte";
-	import * as Tooltip from "$lib/components/ui/tooltip";
+	import clippy from "#lib/assets/clippy.avif";
+	import { Button, buttonVariants } from "#lib/components/ui/button/index.ts";
+	import * as Empty from "#lib/components/ui/empty/index.ts";
+	import Link from "#lib/components/ui/link/Link.svelte";
+	import * as Tooltip from "#lib/components/ui/tooltip/index.ts";
+	import { t } from "#lib/i18n/index.ts";
+	import { cn } from "#lib/util/utils.ts";
 
 	let flip = $state(false);
 	const flipProgress = new Tween(0, { duration: 500 });
@@ -18,7 +20,7 @@
 <Empty.Root>
 	<Empty.Header>
 		<div
-			class="no-touch-callout size-10 cursor-help rounded-full transition-transform select-none perspective-near hover:scale-105"
+			class="no-touch-callout size-10 cursor-help rounded-full transition-transform select-none perspective-near hover:scale-105 motion-reduce:transition-none"
 			onpointerdown={() => {
 				flip = true;
 				flipProgress.target = 1;
@@ -37,7 +39,7 @@
 		>
 			<div
 				class={[
-					"relative size-full rounded-full transition-transform duration-500 transform-3d *:absolute *:top-0 *:left-0 *:size-full *:backface-hidden",
+					"relative size-full rounded-full transition-transform duration-500 transform-3d *:absolute *:top-0 *:left-0 *:size-full *:backface-hidden motion-reduce:transition-none",
 					{ "-rotate-y-180": flip },
 				]}
 			>
@@ -49,7 +51,7 @@
 					<img
 						class="size-full rotate-y-180 rounded-full bg-neutral-200 select-none"
 						src={clippy}
-						alt="Clippy"
+						alt={t("shell.notFound.clippy.a11y.image")}
 						draggable="false"
 					/>
 					<Tooltip.Root open={flipProgress.current === 1}>
@@ -59,43 +61,60 @@
 							arrowClasses="bg-popover ms-0.5"
 						>
 							<p>
-								It looks like you're a little lost.
+								{t("shell.notFound.clippy.lost")}
 								<br /><br />
-								Would you like help?
+								{t("shell.notFound.clippy.offer")}
 							</p>
 							<br />
-							<p>Don't worry, Clippy would never</p>
+							<p>{t("shell.notFound.clippy.promise")}</p>
 							<ul class="list-clippy ps-3.5">
-								<li>Sell your information</li>
-								<li>Add AI age verification</li>
-								<li>Exploit troubled queers</li>
+								<li>
+									{t("shell.notFound.clippy.never.sellData")}
+								</li>
+								<li>
+									{t(
+										"shell.notFound.clippy.never.ageVerification",
+									)}
+								</li>
+								<li>
+									{t(
+										"shell.notFound.clippy.never.exploitation",
+									)}
+								</li>
 							</ul>
 						</Tooltip.Content>
 					</Tooltip.Root>
 				</Tooltip.Provider>
 			</div>
 		</div>
-		<Empty.Title>Page not found</Empty.Title>
+		<Empty.Title role="heading" aria-level={1}>
+			{t("shell.error.pageNotFound")}
+		</Empty.Title>
 		<Empty.Description>
-			The page you are looking for does not exist.
+			{t("shell.notFound.description")}
 		</Empty.Description>
 	</Empty.Header>
 	<Empty.Content>
 		<div class="flex gap-2">
 			<Button href="/">
 				{#if page.url.pathname === "/"}
-					Refresh
+					{t("common.actions.retry")}
 				{:else}
-					Go to home page
+					{t("shell.error.goHome")}
 				{/if}
 			</Button>
 		</div>
 	</Empty.Content>
-	<Button variant="link" class="text-muted-foreground" size="sm">
-		<Link href="https://git.opengrind.org/open-grind/open-grind/issues">
-			Report an issue <ArrowUpRightIcon class="inline" />
-		</Link>
-	</Button>
+	<Link
+		href="https://git.opengrind.org/open-grind/open-grind/issues"
+		class={cn(
+			buttonVariants({ variant: "link", size: "sm" }),
+			"text-muted-foreground",
+		)}
+	>
+		{t("shell.error.reportIssue")}
+		<ArrowUpRightIcon class="inline" />
+	</Link>
 </Empty.Root>
 
 <style>

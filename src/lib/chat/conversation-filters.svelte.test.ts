@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { defaultConversationFilters } from "$lib/model/messaging/conversation-filters";
-import { SexualPosition } from "$lib/model/users/profiles";
+import { defaultConversationFilters } from "#lib/model/messaging/conversation-filters.ts";
+import { SexualPosition } from "#lib/model/users/profiles.ts";
 import {
 	ConversationFilters,
 	inboxFilterRequest,
@@ -9,7 +9,6 @@ import {
 
 const UNFILTERED = {
 	unreadOnly: false,
-	chemistryOnly: false,
 	favoritesOnly: false,
 	rightNowOnly: false,
 	onlineNowOnly: false,
@@ -77,7 +76,6 @@ describe("inboxFilterRequest", () => {
 			}),
 		).toEqual({
 			unreadOnly: true,
-			chemistryOnly: false,
 			favoritesOnly: true,
 			rightNowOnly: true,
 			onlineNowOnly: true,

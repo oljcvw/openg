@@ -1,10 +1,16 @@
 <script lang="ts">
-	import { observeIntersection } from "$lib/util/observe-intersection";
+	import type { HTMLAttributes } from "svelte/elements";
 
-	let { onVisible }: { onVisible?: () => void } = $props();
+	import { observeIntersection } from "#lib/util/observe-intersection.ts";
+
+	let {
+		onVisible,
+		...rest
+	}: { onVisible?: () => void } & HTMLAttributes<HTMLDivElement> = $props();
 </script>
 
 <div
 	class="aspect-square animate-pulse bg-stone-700"
 	use:observeIntersection={{ handle: onVisible, rootMargin: "200px" }}
+	{...rest}
 ></div>

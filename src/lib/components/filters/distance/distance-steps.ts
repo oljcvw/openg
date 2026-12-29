@@ -1,8 +1,10 @@
+import { formatNumber } from "#lib/i18n/format.ts";
+import { t } from "#lib/i18n/index.ts";
 import {
 	METRES_PER_KILOMETRE,
 	METRES_PER_MILE,
 	type UnitSystem,
-} from "$lib/util/units";
+} from "#lib/util/units.ts";
 
 export const MAX_DISTANCE_STEPS = [0.5, 1, 2, 3, 5, 10, 20, 30, 50];
 export const DEFAULT_MAX_DISTANCE_STEP = 10;
@@ -43,5 +45,9 @@ export function maxDistanceLabel({
 	step: number;
 	units: UnitSystem;
 }): string {
-	return `Within ${step} ${units === "imperial" ? "mi" : "km"}`;
+	const distance = formatNumber({
+		value: step,
+		preset: units === "imperial" ? "radiusMiles" : "radiusKilometers",
+	});
+	return t("browse.filters.withinDistance", { distance });
 }

@@ -1,10 +1,11 @@
 <script lang="ts">
-	import { ArrowSquareOutIcon } from "phosphor-svelte";
+	import ArrowSquareOutIcon from "phosphor-svelte/lib/ArrowSquareOutIcon";
 
-	import { Button } from "$lib/components/ui/button";
-	import * as Dialog from "$lib/components/ui/dialog";
-	import * as Item from "$lib/components/ui/item";
-	import Link from "$lib/components/ui/link/Link.svelte";
+	import { Button } from "#lib/components/ui/button/index.ts";
+	import * as Dialog from "#lib/components/ui/dialog/index.ts";
+	import * as Item from "#lib/components/ui/item/index.ts";
+	import Link from "#lib/components/ui/link/Link.svelte";
+	import { dismissOnBackGesture } from "#lib/platform/back-gesture-event.svelte.ts";
 	import ButtonItemContent from "./ButtonItemContent.svelte";
 
 	let {
@@ -12,6 +13,7 @@
 		destination,
 		icon,
 		warning,
+		...attributes
 	}: {
 		label: string;
 		destination: string;
@@ -22,9 +24,14 @@
 			primary: { label: string; destination: string };
 			secondary: { label: string; destination: string };
 		};
-	} = $props();
+	} & import("svelte/elements").HTMLAttributes<HTMLElement> = $props();
 
 	let warningOpen = $state(false);
+
+	dismissOnBackGesture({
+		active: () => warningOpen,
+		dismiss: () => (warningOpen = false),
+	});
 </script>
 
 {#snippet content()}
@@ -32,14 +39,15 @@
 		{@render icon()}
 	</Item.Media>
 	<Item.Content class="min-w-0">
-		<Item.Title class="inline-block max-w-full truncate">{label}</Item.Title
+		<Item.Title class="line-clamp-none text-start whitespace-normal"
+			>{label}</Item.Title
 		>
 	</Item.Content>
 	<Item.Actions>
 		<ArrowSquareOutIcon class="size-4" />
 	</Item.Actions>
 {/snippet}
-<Item.Root variant="default" size="sm">
+<Item.Root variant="default" size="sm" {...attributes}>
 	{#snippet child({ props })}
 		{#if warning}
 			<ButtonItemContent
@@ -53,7 +61,7 @@
 			<Link
 				href={destination}
 				{...props}
-				class={["truncate", props.class, "flex-nowrap!"]}
+				class={[props.class, "flex-nowrap!"]}
 			>
 				{@render content()}
 			</Link>
@@ -68,11 +76,12 @@
 	})}
 		<Button
 			variant={link.variant}
+			class="h-auto min-h-9 py-1.5 whitespace-normal"
 			href={link.destination}
 			target="_blank"
 			rel="nofollow noreferrer noopener"
 		>
-			<span class="inline-block w-full truncate text-center">
+			<span class="inline-block w-full text-center text-balance">
 				{link.label}
 			</span>
 		</Button>

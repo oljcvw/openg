@@ -20,19 +20,23 @@ const {
 	showErrorToastMock: vi.fn(),
 }));
 
-vi.mock("$lib/api/error-toast", () => ({ showErrorToast: showErrorToastMock }));
-vi.mock("$lib/app-data/preferences.svelte", () => ({
+vi.mock("#lib/api/error-toast.ts", () => ({
+	showErrorToast: showErrorToastMock,
+}));
+vi.mock("#lib/app-data/preferences.svelte.ts", () => ({
 	getPreferences: () => Promise.resolve({ revealMessageRead: true }),
 }));
-vi.mock("$lib/api/messaging/conversations", () => ({
+vi.mock("#lib/api/messaging/conversations.ts", () => ({
 	markConversationAsRead: markConversationAsReadMock,
 }));
-vi.mock("$lib/api/messaging/messages", async (importOriginal) => ({
-	...(await importOriginal<typeof import("$lib/api/messaging/messages")>()),
+vi.mock("#lib/api/messaging/messages.ts", async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import("#lib/api/messaging/messages.ts")
+	>()),
 	reactToMessage: vi.fn(),
 	sendMessage: sendMessageMock,
 }));
-vi.mock("$lib/util/reconcile", () => ({
+vi.mock("#lib/util/reconcile.ts", () => ({
 	reconciler: {
 		subscribe(handler: () => void | Promise<void>) {
 			reconcileHandlers.push(handler);
@@ -41,8 +45,8 @@ vi.mock("$lib/util/reconcile", () => ({
 	},
 }));
 vi.mock("./messages", () => ({ getConversation: getConversationMock }));
-vi.mock("$lib/ws.svelte", async (importOriginal) => ({
-	...(await importOriginal<typeof import("$lib/ws.svelte")>()),
+vi.mock("#lib/ws.svelte.ts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("#lib/ws.svelte.ts")>()),
 	ws: {
 		on(eventType: string, _schema: unknown, handler: (e: unknown) => void) {
 			if (eventType === "chat.v1.conversation_read")
@@ -54,19 +58,24 @@ vi.mock("$lib/ws.svelte", async (importOriginal) => ({
 	},
 }));
 
-import { ApiError } from "$lib/api/api-error";
-import { ConversationUnavailableError } from "$lib/api/messaging/messages";
-import { Drafts } from "$lib/chat/drafts.svelte";
+import { ApiError } from "#lib/api/api-error.ts";
+import { ConversationUnavailableError } from "#lib/api/messaging/messages.ts";
+import { Drafts } from "#lib/chat/drafts.svelte.ts";
+import { runningOn } from "#lib/test/platform.ts";
 import type {
 	Message,
 	MessageDraft,
 	OutboundMessage,
-} from "$lib/model/messaging/messages";
+} from "#lib/model/messaging/messages.ts";
 import { ConversationState } from "./conversation-state.svelte";
 
 const CONVERSATION_ID = "1:2";
 const OUR_ID = 1;
 const PEER_ID = 2;
+
+beforeEach(() => {
+	runningOn("windows");
+});
 
 const message = (messageId: string, timestamp: number) => ({
 	messageId,
@@ -90,8 +99,7 @@ const profile = {
 
 function conversationsStub() {
 	return {
-		setActive: vi.fn(),
-		clearActive: vi.fn(),
+		setActive: vi.fn(() => vi.fn()),
 		getCachedConversation: vi.fn(() => undefined),
 		setCachedConversation: vi.fn(),
 		updatePreview: vi.fn(),
@@ -351,10 +359,14 @@ describe("ConversationState send timestamp", () => {
 
 		state.send([outbound("Text", { text: "a" })]);
 		const optimisticTimestamp = state.messages[0]!.timestamp;
-		emitMessageSent(echo("real-a", "Text", { text: "a" }));
+		emitMessageSent({
+			...echo("real-a", "Text", { text: "a" }),
+			dynamic: true,
+		});
 
 		expect(optimisticTimestamp).not.toBe(5000);
 		expect(state.messages[0]!.messageId).toBe("real-a");
+		expect(state.messages[0]!.dynamic).toBe(true);
 		expect(state.messages[0]!.timestamp).toBe(5000);
 		expect(conversations.updatePreview).toHaveBeenLastCalledWith(
 			expect.objectContaining({
@@ -528,7 +540,7 @@ describe("ConversationState error classification", () => {
 		expect(state.error).toBeNull();
 		expect(state.messages).toHaveLength(1);
 		expect(showErrorToastMock).toHaveBeenCalledWith(
-			expect.objectContaining({ label: "Failed to refresh messages" }),
+			expect.objectContaining({ label: "Couldn’t refresh messages" }),
 		);
 	});
 
@@ -547,6 +559,26 @@ describe("ConversationState error classification", () => {
 		expect(showErrorToastMock).not.toHaveBeenCalled();
 	});
 
+	it("remembers that its latest refresh failed until the next one lands", async () => {
+		getConversationMock.mockResolvedValue(loaded);
+		const state = create();
+		await flush();
+		expect(state.refreshFailed).toBe(false);
+
+		getConversationMock.mockRejectedValueOnce(blocked());
+		await state.refresh();
+		expect(state.refreshFailed).toBe(true);
+
+		getConversationMock.mockRejectedValueOnce(
+			new ConversationUnavailableError(CONVERSATION_ID),
+		);
+		await state.refresh();
+		expect(state.refreshFailed).toBe(true);
+
+		await state.refresh();
+		expect(state.refreshFailed).toBe(false);
+	});
+
 	it("keeps the loaded messages when pagination is blocked", async () => {
 		getConversationMock.mockResolvedValue(loaded);
 		const state = create();
@@ -558,7 +590,7 @@ describe("ConversationState error classification", () => {
 		expect(state.error).toBeNull();
 		expect(state.messages).toHaveLength(1);
 		expect(showErrorToastMock).toHaveBeenCalledWith(
-			expect.objectContaining({ label: "Failed to load more messages" }),
+			expect.objectContaining({ label: "Couldn’t load more messages" }),
 		);
 	});
 
@@ -594,6 +626,10 @@ describe("ConversationState unsend preview", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		reconcileHandlers.length = 0;
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
 	});
 
 	async function withTwoMessages(
@@ -640,5 +676,22 @@ describe("ConversationState unsend preview", () => {
 		revert();
 
 		expect(conversations.updatePreview).not.toHaveBeenCalled();
+	});
+
+	it("rewrites the inbox row when the message under a failed send is unsent", async () => {
+		vi.spyOn(console, "error").mockImplementation(() => {});
+		sendMessageMock.mockRejectedValueOnce(new Error("offline"));
+		const conversations = conversationsStub();
+		const state = await withTwoMessages(conversations);
+		state.send([outbound("Text", { text: "failed" })]);
+		await flush();
+
+		state.markMessageAsUnsent("m2");
+
+		expect(conversations.updatePreview).toHaveBeenLastCalledWith({
+			conversationId: CONVERSATION_ID,
+			preview: expect.objectContaining({ type: "Unsent" }),
+			timestamp: 2000,
+		});
 	});
 });

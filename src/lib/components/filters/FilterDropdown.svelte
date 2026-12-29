@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { CaretDownIcon } from "phosphor-svelte";
+	import CaretDownIcon from "phosphor-svelte/lib/CaretDownIcon";
 	import { onMount } from "svelte";
 	import { expoOut } from "svelte/easing";
 	import type { TransitionConfig } from "svelte/transition";
 
+	import { instantWhenReducedMotion } from "#lib/util/reduced-motion.ts";
 	import FilterBoolean from "./FilterBoolean.svelte";
 
 	let {
@@ -32,15 +33,14 @@
 		}
 	});
 
-	const hide = (node: HTMLDivElement): TransitionConfig => {
-		const height = node.scrollHeight;
-		return {
+	const hide = instantWhenReducedMotion(
+		(): TransitionConfig => ({
 			duration: 400,
-			css: (t: number, u: number) =>
-				`height: calc(${t} * ${height}px); opacity: ${t}; margin-top: calc(${u} * -8px)`,
+			css: (t: number) =>
+				`overflow: clip; grid-template-rows: minmax(0, ${t}fr); opacity: ${t}`,
 			easing: expoOut,
-		};
-	};
+		}),
+	);
 </script>
 
 {#snippet endAdornment()}
@@ -64,15 +64,17 @@
 	>
 		{label}
 		<CaretDownIcon
-			class={["transition-transform", { "-rotate-180": expanded }]}
+			class={[
+				"transition-transform motion-reduce:transition-none",
+				{ "-rotate-180": expanded },
+			]}
 		/>
 	</FilterBoolean>
 	{#if expanded}
-		<div
-			class={["shrink-0 overflow-clip ps-6 pt-2", contentClass]}
-			transition:hide
-		>
-			{@render children?.()}
+		<div class="grid shrink-0 grid-cols-1" transition:hide>
+			<div class={["ps-6 pt-2", contentClass]}>
+				{@render children?.()}
+			</div>
 		</div>
 	{/if}
 </div>

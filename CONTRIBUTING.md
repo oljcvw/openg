@@ -25,7 +25,7 @@ Thanks for considering contributing to Open Grind.
 AI-generated pull requests are not allowed. AI-assisted code is allowed. All contributions must be aligned with [CODE_OF_CONDUCT.md](./CODE_OF_CONDUCT.md).
 
 - Use American English spelling
-- Internationalization is out of scope for now (see [#106](https://git.opengrind.org/open-grind/open-grind/issues/106)), so keep interface strings inline in American English, no translation layer and no partial translations
+- Add interface strings to `src/lib/i18n/locales/en` only, see [src/lib/i18n/README.md](./src/lib/i18n/README.md)
 - Use [Phosphor Icons](https://phosphoricons.com) whenever possible
 
 ## Getting started
@@ -39,7 +39,7 @@ Projects reference:
 - **[grindr.rs](https://git.opengrind.org/open-grind/grindr.rs) Rust crate** — Grindr API transport layer, authentication, network calls
 - **[Grindr Google OAuth WebExtension](https://git.opengrind.org/open-grind/grindr-google-oauth-webextension)** — a web browser extension that extracts a Google OAuth token for Grindr (used for Sign in with Google)
 - **[Open Grind](https://git.opengrind.org/open-grind/open-grind)** — cross-platform Tauri application using **grindr.rs** and sharing code from **Grindr Google OAuth WebExtension** for non-Android Google OAuth flow
-- **[Open Grind Google OAuth Android App](https://git.opengrind.org/open-grind/open-grind-google-oauth-android-app)** — a companion Android-only app that renders Geckoview with **Grindr Google OAuth WebExtension** embedded, needed because Android system's WebView blocks the Google OAuth page
+- **[Open Grind Google OAuth Android App](https://git.opengrind.org/open-grind/google-oauth-app)** — a companion Android-only app that renders Geckoview with **Grindr Google OAuth WebExtension** embedded, needed because Android system's WebView blocks the Google OAuth page
 - **[Grindr Web Unlock](https://git.opengrind.org/open-grind/grindr-web-unlock)** — separate web browser extension that bypasses web.grindr.com client-side paywall
 - **[Grindr API developer tool](https://git.opengrind.org/open-grind/grindr-api-dev-tool)** — Desktop Tauri app that handles API authorization, security headers, request fingerprints for you and provides type hints for known fields
 
@@ -61,7 +61,9 @@ Projects reference:
     ```
 
     - Run with `PUBLIC_ENABLE_BLUR_EFFECTS=1` to blur all avatars in the app.
-    - Run with `PUBLIC_ENABLE_DEMO=1` to switch to SFW mock data.
+    - Run with `OPEN_GRIND_DEMO=1` to switch to SFW mock data. iOS builds also need `--features demo`, because Xcode runs cargo without `OPEN_GRIND_DEMO`.
+    - `bun dev:ios` runs `tauri ios dev` without the Nix shell's `DEVELOPER_DIR` and `SDKROOT` and adds `--features demo` under `OPEN_GRIND_DEMO=1`. Given no device, it picks the simulator `OG_SIMULATOR` names, if set.
+    - `tauri android dev` launches `.MainActivity`, which is disabled while a discreet app icon is selected on the device. Switch back to the Open Grind icon first.
 
 ### Project structure
 
@@ -87,10 +89,10 @@ const securityHeaders = {
 	requireRealDeviceInfo: "true",
 	"L-Time-Zone": "Europe/Madrid",
 	"User-Agent":
-		"grindr3/25.20.0.147239;147239;Free;Android 13;Pixel 7;Google",
+		"grindr3/26.29.0.201849;201849;Free;Android 13;Pixel 7;Google",
 	"L-Device-Info":
 		"1fAf9fB2aFfd47Fd;GLOBAL;2;3543028095;2400x1080;a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-	// modify L-Device-Info values randomly if you're getting ACCOUNT_BANNED at login stage
+	// modify L-Device-Info values randomly if you're getting ACCOUNT_BANNED at sign-in
 	// more info about these headers in docs: ./docs/content/grindr-api/security-headers.md
 };
 
@@ -100,7 +102,7 @@ const req = await fetch("https://grindr.mobi/v8/sessions", {
 	body: JSON.stringify({
 		email: "yourmail@example.org",
 		password:
-			"comment out this field after you log in once, use authToken to refresh session",
+			"comment out this field after you sign in once, use authToken to refresh session",
 		// authToken:
 		//	"just reuse any of previous authTokens, even expired",
 		token: null,
@@ -163,7 +165,7 @@ Never select on Tailwind utility classes, tag shape, or computed style: `div.abs
 
 Open Grind adopts semver and uses it for canonical version names, i.e. `vMAJOR.MINOR.PATCH` with optional `-TAG` or `-TAG.X` semver metadata (where `MAJOR`, `MINOR`, `PATCH` and `X` are non-negative integers), e.g. `v0.1.0`, `v1.0.0-rc` or `v1.2.3-beta.1`.
 
-Android version code is calculated using `major * 1000000 + minor * 1000 + patch`, but for pre-mvp (v0.1.0) this convention is broken:
+Android version code is `major * 10000000 + minor * 100000 + patch * 1000`, and `-rc.N` is `release - 1000 + 10 * N`. Per-ABI APKs add their last digit from `opengrind.android.abiVersionCodeOffsets` in [gradle.properties](./src-tauri/gen/android/gradle.properties). For pre-mvp (v0.1.0) this convention is broken:
 
 ```
 v0.1.0-alpha.1  = 1000
@@ -177,19 +179,36 @@ v0.1.0-beta.3   = 1030 (due to error, the actual release is 1020)
 v0.1.0-beta.4   = 1040 (error fixed, actual release jumps from 1020 to 1040)
 v0.1.0-beta.4.1 = 1041
 v0.1.0-beta.5   = 1050
+v0.1.0-beta.5.1 = 1051
+v0.1.0-rc.1     = 11000
+v0.1.0-rc.1.1   = 11010
+v0.1.0-rc.2     = 12000
+v0.1.0-rc.2.1   = 12010
+v0.1.0-rc.3     = 13000
 ```
 
 Post-mvp versioning:
 
 ```
-v0.2.0      =    2000
-v0.2.1      =    2001
-v0.3.0-rc.1 =    3000
-v0.3.0      =    3000
-v0.123.0    =  123000
-v1.0.0      = 1000000
-v1.1.0      = 1001000
-v1.123.0    = 1123000
+v0.2.0      =   200000
+v0.2.1      =   201000
+v0.3.0-rc.1 =   299010
+v0.3.0      =   300000
+v0.123.0    = 12300000
+v1.0.0      = 10000000
+v1.1.0      = 10100000
+v1.123.0    = 22300000
+```
+
+iOS builds use the same code as their build number (`CFBundleVersion`). Apple accepts only versions of three integers, and only above the last approved one, so release candidates can't share a version with the final release. Until v0.2.0, the iOS version (`CFBundleShortVersionString`) is `0.1.` followed by the code:
+
+```
+v0.1.0-rc.2.1 = 0.1.12010 (TestFlight only, set when signing; the tag has 0.1.0)
+v0.1.0-rc.3   = 0.1.13000
+v0.1.0        = 0.1.100000
+v0.1.1        = 0.1.101000
+v0.2.0-rc.1   = 0.1.199010
+v0.2.0        = 0.2.0
 ```
 
 ## Submitting your changes
@@ -198,32 +217,43 @@ v1.123.0    = 1123000
 
 Before opening a pull request, run the same checks CI runs:
 
-- `bun run lint` — ESLint. Formatting is separate: `bun run format` (Prettier).
+- `bun run lint` — ESLint, which also flags interface text in `src` that skips the translation files. Formatting is separate: `bun run format` (Prettier).
 - `bun run check` — `svelte-check` type checking.
+- `bun run check:i18n` — translation files, `src/lib/i18n/shipped.json`, `src/lib/i18n/android-strings.json`, `src/lib/i18n/desktop-strings.json`, `src/lib/i18n/ios-strings.json`, `src/lib/i18n/ios-push-strings.json` and the files `bun run gen:i18n` generates from them, the Android `strings.xml` files, the desktop `catalogs.json` and the iOS `InfoPlist.strings`, `Localizable.strings` and `strings.json` files included. `bun run check:i18n-release` also fails when a shipped language lacks a message or its Android `strings.xml`, desktop text or iOS text is out of date, and `bun run build` runs it before every release build. After merging Weblate's pull requests, run `bun run gen:i18n` and commit the result before a release.
+- `bun run check:release-bundle` — fails when text from the demo fixtures in `src/lib/demo/mock` ships in `build/`. `bun run build` runs it after every release build; builds made with `OPEN_GRIND_DEMO=1` skip it.
 - `bun run check:deps` — `cargo deny` (advisories, licenses, duplicate and unknown-source crates) plus `bun audit` over every workspace. Needs [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) on `PATH`; CI runs it on a weekly schedule and on any pull request that touches a manifest or lockfile.
 - `bun run test` — frontend unit tests (Vitest) and Rust backend tests (`cargo test`) together. Individually: `bun run test:unit` and `bun run test:rust`.
 
 End-to-end tests are a separate tier:
 
-- `bun run test:e2e` — Playwright. One-time setup: `bunx playwright install chromium`. It drives the web build and runs the browser serially, which is why it stays out of `bun run test`.
+- `bun run test:e2e` — Playwright. One-time setup: `bunx playwright install chromium`. It drives the demo build in Chromium under a Tauri shim and runs the browser serially, which is why it stays out of `bun run test`.
+- `bun run test:e2e:guard` — the layout guard. It builds the demo for production, then checks every signed-in page and the 404 page at a phone and a desktop size: the bars can't scroll and stay see-through in every blur mode, nothing overflows, and the page passes the WCAG 2.2 AA and best-practice rules of axe, except contrast and zoom. About 5 minutes, build included.
 - `bun run test:android` — JUnit tests for the Android sources. Needs the Android SDK and the Gradle files that `bun run tauri android build` generates, which is why it stays out of `bun run test`.
 
 Local updater testing:
 
 ```sh
-bun run dev:updater-server   # generates a dev minisign key, signs a payload, prints two exports
+ARTIFACT=zip bun run dev:updater-server   # ARTIFACT is apk, deb, AppImage, exe or zip; generates a dev minisign key, signs a payload, prints two exports
 export OPEN_GRIND_UPDATE_ORIGIN=http://127.0.0.1:8787/
 export OPEN_GRIND_UPDATE_KEY=<printed key>
 ```
 
-Both variables are read only under `debug_assertions` ([dev.rs](./src-tauri/src/api/update/dev.rs)). Run `adb reverse tcp:8787 tcp:8787` to tunnel to an Android device. On Android the debug build instead reads the same two assignments from `/data/local/tmp/open-grind-update.env` on the device — `e2e/updater/run.ts android` pushes it automatically, or `adb push` it when testing by hand. `cargo test --lib -- --ignored live_` runs the end-to-end check, download and signature tests against it.
+Both variables are read only under `debug_assertions` ([dev.rs](./src-tauri/src/api/update/dev.rs)). Run `adb reverse tcp:8787 tcp:8787` to tunnel to an Android device. On Android the debug build instead reads the same two assignments from `/data/local/tmp/open-grind-update.env` on the device — `e2e/updater/run.ts android` pushes it automatically, or `adb push` it when testing by hand.
 
-`bun ci` also installs a pre-commit hook ([lefthook](https://lefthook.dev/), configured in [lefthook.yml](./lefthook.yml)) that runs over staged files only:
+The dev server also serves a Google OAuth app release when given `COMPANION_PAYLOAD=<apk>` (tag `COMPANION_TAG`, default `v99.0.0`; `COMPANION_ABI` one of `arm64-v8a`, `v7a`, `x86_64`, default `arm64-v8a`); without `PAYLOAD`, `APP_BUNDLE`, `ARTIFACT` or `SUFFIX` it serves only the companion.
+
+`cargo test --lib -- --ignored live_` runs the end-to-end check, download and signature tests against the dev server. It needs both releases: this machine's app artifact (`ARTIFACT=zip` on macOS) and `COMPANION_PAYLOAD` with the default `COMPANION_ABI`. When serving only the app, run `cargo test --lib -- --ignored live_published live_release_host` instead.
+
+`e2e/updater/run.ts android-addon` drives the guided companion runs on a device, with `ADDON` set to `install` (default) or `update`. `ADDON=install` uninstalls the companion and serves the published `COMPANION_RELEASE`, downloaded and verified against the minisign key in [KEYS.md](./KEYS.md). A local `COMPANION_APK` is not checked against that key and must be signed with the release keystore: a companion with another signer is never offered an update, and sign-in refuses it. `ADDON=update` installs it first and re-serves it under the next patch tag, or `COMPANION_TAG`. The companion ABI follows `ABI`.
+
+`bun ci` also installs a pre-commit hook ([lefthook](https://lefthook.dev/), configured in [lefthook.yml](./lefthook.yml) on top of the shared one in `@opengrind/config`). Each command runs when a staged file matches it, all of them in parallel, and fixes made to staged files are staged again:
 
 - `*.{js,mjs,ts,svelte}` — Prettier, then ESLint with `--fix`
-- `*.{json,md,yml,yaml,css,html}` — Prettier
+- `*.{json,md,yml,yaml,css,html}`, except the i18n files below — Prettier
+- `src/lib/i18n/locales/en/*.json`, `src/lib/i18n/shipped.json`, `src/lib/i18n/android-strings.json`, `src/lib/i18n/desktop-strings.json`, `src/lib/i18n/ios-strings.json` and `src/lib/i18n/ios-push-strings.json` — `bun run gen:i18n`, which stops the commit until the files it generates are staged, new Android `strings.xml` and iOS `InfoPlist.strings` and `Localizable.strings` files included, then Prettier
 - `*.sh` — ShellCheck
-- `*.rs` — `rustfmt`, then `cargo clippy` over the whole crate
+- `*.rs` — `rustfmt` on the staged files and, at the same time, `cargo clippy` over the whole crate
+- `.editorconfig` and `rustfmt.toml` — `opengrind-config check`, which stops the commit when they differ from `@opengrind/config`
 
 [ShellCheck](https://www.shellcheck.net/) and [rustfmt](https://github.com/rust-lang/rustfmt) must be on `PATH`. `nix develop` provides both, along with the pinned Rust and Android toolchains.
 
@@ -255,7 +285,7 @@ Both variables are read only under `debug_assertions` ([dev.rs](./src-tauri/src/
 
 ## Reproducibility
 
-Consult [REPRODUCIBILITY.md](./REPRODUCIBILITY.md) for full details on how to reproduce builds and verify them.
+Consult [BUILDING.md](./BUILDING.md) for how to build and sign a release on every platform, and [REPRODUCIBILITY.md](./REPRODUCIBILITY.md) for full details on how to reproduce builds and verify them.
 
 Refreshing the lock:
 

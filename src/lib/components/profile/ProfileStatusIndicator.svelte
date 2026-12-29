@@ -1,7 +1,8 @@
 <script lang="ts">
-	import { AirplaneTiltIcon } from "phosphor-svelte";
+	import AirplaneTiltIcon from "phosphor-svelte/lib/AirplaneTiltIcon";
 
-	import { getNow } from "$lib/util/now";
+	import { t } from "#lib/i18n/index.ts";
+	import { getNow } from "#lib/util/now.ts";
 
 	let {
 		onlineUntil,
@@ -16,13 +17,13 @@
 	const online = $derived((onlineUntil ?? 0) > getNow());
 	const title = $derived.by(() => {
 		if (online && isVisiting) {
-			return "Online now. Visiting";
+			return t("profile.onlineStatus.onlineNowVisiting");
 		}
 		if (online) {
-			return "Online now";
+			return t("profile.onlineStatus.onlineNow");
 		}
 		if (isVisiting) {
-			return "Visiting";
+			return t("profile.onlineStatus.visiting");
 		}
 	});
 </script>
@@ -39,7 +40,9 @@
 		{#if isVisiting}
 			<AirplaneTiltIcon weight="fill" class="size-3" />
 		{:else}
-			<span class="size-2 rounded-full bg-green-500"></span>
+			<span
+				class="size-2 rounded-full bg-green-500 forced-color-adjust-none"
+			></span>
 		{/if}
 		<span class="sr-only">{title}</span>
 	</div>

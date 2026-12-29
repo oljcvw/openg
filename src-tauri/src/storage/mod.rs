@@ -1,17 +1,51 @@
+use std::sync::{Mutex, PoisonError};
+
 mod entries;
+mod fallback;
 #[cfg(any(
 	target_os = "linux",
 	all(target_os = "macos", not(feature = "keychain"))
 ))]
 mod file_store;
+#[cfg(any(
+	target_os = "ios",
+	all(
+		test,
+		any(
+			target_os = "linux",
+			all(target_os = "macos", not(feature = "keychain"))
+		)
+	)
+))]
+mod install_key;
+mod keyring;
+#[cfg(any(test, all(target_os = "macos", feature = "keychain")))]
+mod legacy;
+#[cfg(any(
+	target_os = "ios",
+	target_os = "linux",
+	all(target_os = "macos", not(feature = "keychain"))
+))]
+mod private_file;
+#[cfg(any(target_os = "ios", test))]
+mod sealed;
 
 pub use entries::{AuthStorage, DeviceStorage, SigningKeyStorage};
+pub use fallback::remember_sign_out;
+#[cfg(target_os = "ios")]
+pub use install_key::init_install_key;
+pub(crate) use keyring::{entry, Entry};
+#[cfg(all(target_os = "macos", feature = "keychain"))]
+pub use legacy::adopt_legacy_items;
 
 #[cfg(any(
 	target_os = "linux",
 	all(target_os = "macos", not(feature = "keychain"))
 ))]
 pub fn init_file_store(base: std::path::PathBuf) {
+	if cfg!(demo) {
+		return;
+	}
 	file_store::init(base);
 }
 
@@ -23,37 +57,95 @@ pub enum StorageBackend {
 	Unavailable,
 }
 
+const STARTUP_PROBE: &str = "startup-probe";
+
+#[cfg(any(
+	test,
+	target_os = "ios",
+	all(target_os = "macos", feature = "keychain")
+))]
+const ACCOUNTS: [&str; 4] = [
+	entries::SESSION,
+	entries::DEVICE_INFO,
+	entries::SIGNING_KEY,
+	STARTUP_PROBE,
+];
+
 const HAS_FILE_STORE: bool = cfg!(any(
 	target_os = "linux",
 	all(target_os = "macos", not(feature = "keychain"))
 ));
 
 pub fn init_keyring() -> StorageBackend {
-	let backend = match install_platform_store() {
-		Ok(()) => StorageBackend::Keyring,
-		Err(e) if HAS_FILE_STORE => {
-			tracing::warn!(
-				"[storage] no platform keyring, keeping file store: {e}"
-			);
-			StorageBackend::File
-		}
-		Err(e) => {
-			tracing::error!("[storage] no platform keyring: {e}");
-			StorageBackend::Unavailable
-		}
+	static USABLE: Mutex<Option<StorageBackend>> = Mutex::new(None);
+	let install: fn() -> Result<(), String> = if cfg!(demo) {
+		install_memory_store
+	} else {
+		install_platform_store
 	};
-	if backend != StorageBackend::Unavailable && !round_trips() {
-		tracing::error!("[storage] the credential store failed a round trip");
-		return StorageBackend::Unavailable;
+	cached(&USABLE, || probe_keyring(install))
+}
+
+fn install_memory_store() -> Result<(), String> {
+	let store = keyring_core::mock::Store::new().map_err(|e| e.to_string())?;
+	keyring_core::set_default_store(store);
+	Ok(())
+}
+
+fn cached(
+	usable: &Mutex<Option<StorageBackend>>,
+	probe: impl FnOnce() -> StorageBackend,
+) -> StorageBackend {
+	let mut usable = usable.lock().unwrap_or_else(PoisonError::into_inner);
+	if let Some(backend) = *usable {
+		return backend;
+	}
+	let backend = probe();
+	if backend != StorageBackend::Unavailable {
+		*usable = Some(backend);
 	}
 	backend
 }
 
+fn probe_keyring(
+	install_platform_store: impl FnOnce() -> Result<(), String>,
+) -> StorageBackend {
+	let file_store =
+		keyring_core::get_default_store().filter(|_| HAS_FILE_STORE);
+	match install_platform_store() {
+		Ok(()) if round_trips() => {
+			if file_store
+				.as_deref()
+				.is_none_or(fallback::keyring_takes_over)
+			{
+				return StorageBackend::Keyring;
+			}
+		}
+		Ok(()) => {
+			tracing::warn!(
+				"[storage] the platform keyring failed a round trip"
+			);
+		}
+		Err(e) => tracing::warn!("[storage] no platform keyring: {e}"),
+	}
+	let Some(file_store) = file_store else {
+		tracing::error!("[storage] no credential store to fall back to");
+		return StorageBackend::Unavailable;
+	};
+	keyring_core::set_default_store(file_store);
+	if !round_trips() {
+		tracing::error!("[storage] the file store failed a round trip");
+		return StorageBackend::Unavailable;
+	}
+	fallback::mark_fallback();
+	StorageBackend::File
+}
+
 #[cfg(target_os = "ios")]
 fn install_platform_store() -> Result<(), String> {
-	let store = apple_native_keyring_store::protected::Store::new()
+	let keychain = apple_native_keyring_store::protected::Store::new()
 		.map_err(|e| e.to_string())?;
-	keyring_core::set_default_store(store);
+	keyring_core::set_default_store(install_key::seal(keychain)?);
 	Ok(())
 }
 
@@ -102,8 +194,7 @@ pub fn storage_backend(
 }
 
 fn round_trips() -> bool {
-	let Ok(entry) = keyring_core::Entry::new("open-grind", "startup-probe")
-	else {
+	let Ok(entry) = entry(STARTUP_PROBE) else {
 		return false;
 	};
 	let ok = entry.set_secret(b"ok").is_ok()
@@ -119,28 +210,72 @@ fn round_trips() -> bool {
 		all(target_os = "macos", not(feature = "keychain"))
 	)
 ))]
-mod tests {
+pub(crate) mod test_support {
 	use std::path::Path;
-	use std::sync::Mutex;
+	use std::sync::{Arc, Mutex};
 
-	use super::*;
+	use keyring_core::api::CredentialStoreApi;
+	use keyring_core::mock;
+
+	use super::{init_file_store, keyring};
+	use crate::scratch_dir::ScratchDir;
 
 	static DEFAULT_STORE: Mutex<()> = Mutex::new(());
 
-	const PERSISTED_ENTRIES: [&str; 3] =
-		["device-info", "device-signing-key", "session"];
-
-	fn lock() -> std::sync::MutexGuard<'static, ()> {
+	pub(crate) fn lock() -> std::sync::MutexGuard<'static, ()> {
 		DEFAULT_STORE.lock().unwrap_or_else(|e| e.into_inner())
 	}
 
-	fn with_file_store(test: impl FnOnce(&Path)) {
+	pub(crate) fn with_file_store(test: impl FnOnce(&Path)) {
 		let _guard = lock();
-		let base = file_store::scratch_dir();
-		init_file_store(base.clone());
+		let base = ScratchDir::new();
+		init_file_store(base.to_path_buf());
 		test(&base);
-		std::fs::remove_dir_all(&base).ok();
 	}
+
+	pub(crate) fn install_mock(
+		store: &Arc<mock::Store>,
+	) -> impl FnOnce() -> Result<(), String> {
+		let store = Arc::clone(store);
+		move || {
+			keyring_core::set_default_store(store);
+			Ok(())
+		}
+	}
+
+	pub(crate) fn refuse_next_call(store: &mock::Store, name: &str) {
+		store
+			.build(keyring::SERVICE, name, None)
+			.unwrap()
+			.as_any()
+			.downcast_ref::<mock::Cred>()
+			.unwrap()
+			.set_error(keyring_core::Error::NoStorageAccess(
+				"the collection is locked".into(),
+			));
+	}
+}
+
+#[cfg(all(
+	test,
+	any(
+		target_os = "linux",
+		all(target_os = "macos", not(feature = "keychain"))
+	)
+))]
+mod tests {
+	use std::sync::Barrier;
+	use std::time::Duration;
+
+	use keyring_core::mock;
+
+	use super::test_support::{
+		install_mock, lock, refuse_next_call, with_file_store,
+	};
+	use super::*;
+
+	const PERSISTED_ENTRIES: [&str; 3] =
+		["device-info", "device-signing-key", "session"];
 
 	fn entry(user: &str) -> keyring_core::Entry {
 		keyring_core::Entry::new("open-grind", user).unwrap()
@@ -194,14 +329,116 @@ mod tests {
 		}
 	}
 
+	fn session_file_exists(base: &std::path::Path) -> bool {
+		base.join("credentials").join("session").exists()
+	}
+
 	#[test]
-	fn init_keyring_leaves_a_usable_store_behind() {
+	fn a_fresh_ios_install_erases_every_keyring_entry() {
+		for name in PERSISTED_ENTRIES.into_iter().chain([STARTUP_PROBE]) {
+			assert!(
+				ACCOUNTS.contains(&name),
+				"a reinstall keeps {name} from the previous install"
+			);
+		}
+	}
+
+	#[test]
+	fn a_probe_leaves_a_usable_store_behind() {
 		with_file_store(|_| {
-			let backend = init_keyring();
+			let backend = probe_keyring(install_platform_store);
 
 			assert_ne!(backend, StorageBackend::Unavailable);
 			assert!(keyring_core::get_default_store().is_some());
 			assert!(keyring_core::Entry::new("open-grind", "session").is_ok());
+		});
+	}
+
+	#[test]
+	fn a_keyring_that_refuses_writes_falls_back_to_the_file_store() {
+		with_file_store(|base| {
+			let keyring = mock::Store::new().unwrap();
+			refuse_next_call(&keyring, STARTUP_PROBE);
+
+			let backend = probe_keyring(install_mock(&keyring));
+			AuthStorage::set_credentials(&credentials("auth-token")).unwrap();
+
+			assert_eq!(backend, StorageBackend::File);
+			assert!(session_file_exists(base));
+		});
+	}
+
+	#[test]
+	fn a_working_keyring_receives_new_sign_ins() {
+		with_file_store(|base| {
+			let backend =
+				probe_keyring(install_mock(&mock::Store::new().unwrap()));
+			AuthStorage::set_credentials(&credentials("auth-token")).unwrap();
+
+			assert_eq!(backend, StorageBackend::Keyring);
+			assert!(!session_file_exists(base));
+		});
+	}
+
+	#[test]
+	fn a_missing_keyring_keeps_the_file_store() {
+		with_file_store(|base| {
+			let backend = probe_keyring(|| Err("no secret service".to_owned()));
+			AuthStorage::set_credentials(&credentials("auth-token")).unwrap();
+
+			assert_eq!(backend, StorageBackend::File);
+			assert!(session_file_exists(base));
+		});
+	}
+
+	#[test]
+	fn a_second_init_keyring_reuses_the_first_probe() {
+		with_file_store(|_| {
+			let first = init_keyring();
+			keyring_core::unset_default_store();
+
+			assert_eq!(init_keyring(), first);
+			assert!(keyring_core::get_default_store().is_none());
+		});
+	}
+
+	#[test]
+	fn a_failed_probe_is_tried_again_and_a_usable_one_is_kept() {
+		let usable = Mutex::new(None);
+
+		assert_eq!(
+			cached(&usable, || StorageBackend::Unavailable),
+			StorageBackend::Unavailable
+		);
+		assert_eq!(
+			cached(&usable, || StorageBackend::File),
+			StorageBackend::File
+		);
+		assert_eq!(
+			cached(&usable, || unreachable!("a usable backend is probed once")),
+			StorageBackend::File
+		);
+	}
+
+	#[test]
+	fn probes_from_many_threads_never_overlap() {
+		let usable = Mutex::new(None);
+		let probing = Mutex::new(());
+		let start = Barrier::new(8);
+
+		std::thread::scope(|scope| {
+			for _ in 0..8 {
+				scope.spawn(|| {
+					start.wait();
+					cached(&usable, || {
+						let _probing = probing
+							.try_lock()
+							.expect("another probe is already running");
+						std::thread::sleep(Duration::from_millis(20));
+						StorageBackend::Unavailable
+					})
+				});
+			}
 		});
 	}
 
@@ -379,7 +616,7 @@ mod tests {
 	}
 
 	#[test]
-	fn a_login_stored_before_credentials_existed_still_loads() {
+	fn a_session_stored_before_credentials_existed_still_loads() {
 		with_file_store(|_| {
 			let legacy = serde_json::json!({
 				"email": "user@example.com",

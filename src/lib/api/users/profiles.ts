@@ -1,27 +1,39 @@
 import z from "zod";
 
-import { ApiError } from "$lib/api/api-error";
-import { getBlockedUsers } from "$lib/api/browse/blocks";
-import { getHiddenUsers } from "$lib/api/browse/hides";
-import { FetchCache } from "$lib/api/cache";
-import { fetchRest } from "$lib/api/transport";
+import {
+	accountEpoch,
+	isAccountEpochCurrent,
+} from "#lib/api/account-caches.ts";
+import { ApiError } from "#lib/api/api-error.ts";
+import { getBlockedUsers } from "#lib/api/browse/blocks.ts";
+import { getHiddenUsers } from "#lib/api/browse/hides.ts";
+import { FetchCache } from "#lib/api/cache.ts";
+import {
+	fetchRest,
+	invokeRest,
+	sceneFaultResponse,
+} from "#lib/api/transport.ts";
+import { announceProfileLoad } from "#lib/api/users/profile-loads.ts";
 import {
 	ProfileModerationError,
 	readBannedTerms,
-} from "$lib/api/users/profile-moderation";
+} from "#lib/api/users/profile-moderation.ts";
 import {
 	markProfileUnviewable,
 	onProfileViewabilityChange,
-} from "$lib/api/users/profile-viewability";
-import { mediaHashPublicSchema } from "$lib/model/media";
-import { rightNowAttributionStatusSchema } from "$lib/model/right-now";
-import { arrayOfParsableEntries } from "$lib/model/tolerance";
+} from "#lib/api/users/profile-viewability.ts";
+import { mediaHashPublicSchema } from "#lib/model/media.ts";
+import { rightNowAttributionStatusSchema } from "#lib/model/right-now/index.ts";
+import { arrayOfParsableEntries } from "#lib/model/tolerance.ts";
 import {
 	type Profile,
+	PROFILE_PHOTO_AWAITING_REVIEW,
 	profileRightNowSchema,
 	profileSchema,
 	profileShortSchema,
-} from "$lib/model/users/profiles";
+} from "#lib/model/users/profiles.ts";
+import { mediaFileDescriptor } from "#lib/platform/media-file.ts";
+import type { PickedMedia } from "#lib/platform/media-picker.ts";
 
 function isProbablyUnavailable(profile: Profile) {
 	const nullFields = [
@@ -144,13 +156,23 @@ async function fetchProfile(profileId: number): Promise<Profile> {
 	return profile;
 }
 
-const profiles = new FetchCache(fetchProfile, { ttlMs: 60_000 });
+async function fetchAndAnnounceProfile(profileId: number): Promise<Profile> {
+	const epoch = accountEpoch();
+	try {
+		const profile = await fetchProfile(profileId);
+		announceProfileLoad({ profileId, profile });
+		return profile;
+	} catch (error) {
+		if (isUnviewableProfileError(error) && isAccountEpochCurrent(epoch))
+			markProfileUnviewable(profileId);
+		throw error;
+	}
+}
+
+const profiles = new FetchCache(fetchAndAnnounceProfile, { ttlMs: 60_000 });
 
 export function getProfile(profileId: number): Promise<Profile> {
-	return profiles.fetch(profileId).catch((error: unknown) => {
-		if (isUnviewableProfileError(error)) markProfileUnviewable(profileId);
-		throw error;
-	});
+	return profiles.fetch(profileId);
 }
 
 const profileShortWithRightNowSchema = z.object({
@@ -196,14 +218,15 @@ export function clearProfileCaches() {
 }
 
 export function refreshProfile(profileId: number): Promise<Profile> {
-	return profiles.refetch(profileId).catch((error: unknown) => {
-		if (isUnviewableProfileError(error)) markProfileUnviewable(profileId);
-		throw error;
-	});
+	return profiles.refetch(profileId);
 }
 
 export function invalidateProfile(profileId: number) {
 	profiles.delete(profileId);
+}
+
+export function isProfileCached(profileId: number): boolean {
+	return profiles.get(profileId) !== null;
 }
 
 onProfileViewabilityChange(({ profileId }) => invalidateProfile(profileId));
@@ -334,6 +357,87 @@ export async function updateOwnProfile({
 	});
 }
 
+const uploadProfilePhotoResponseSchema = z.object({
+	imageSizes: z.array(
+		z.object({
+			mediaHash: mediaHashPublicSchema,
+			state: z.string().nullish(),
+		}),
+	),
+});
+
+async function demoProfilePhotoUpload(path: string) {
+	const answered = await sceneFaultResponse({ method: "POST", path });
+	if (answered === undefined) {
+		throw new Error("Profile photos can't be uploaded in the demo");
+	}
+	return answered;
+}
+
+export async function uploadProfilePhoto(
+	media: PickedMedia,
+): Promise<{ mediaHash: string; pending: boolean }> {
+	const path = "/v4/media/upload?takenOnGrindr=false";
+	const response = __DEMO__
+		? await demoProfilePhotoUpload(path)
+		: await invokeRest("upload_media", {
+				args: {
+					path,
+					signed: false,
+					file: mediaFileDescriptor(media),
+					crop: "thumbCoords",
+				},
+				requestInfo: { method: "POST", path },
+			});
+	const [uploaded] = response.jsonParsed(
+		uploadProfilePhotoResponseSchema,
+	).imageSizes;
+	if (uploaded === undefined) {
+		throw new Error("The upload response named no photo");
+	}
+	return {
+		mediaHash: uploaded.mediaHash,
+		pending: (uploaded.state ?? "Pending") === "Pending",
+	};
+}
+
+export async function saveProfilePhotos({
+	cacheProfileId,
+	mediaHashes,
+}: {
+	cacheProfileId: number;
+	mediaHashes: string[];
+}) {
+	const res = await fetchRest("/v3/me/profile/images", {
+		method: "PUT",
+		body: {
+			primaryImageHash: mediaHashes[0] ?? null,
+			secondaryImageHashes: mediaHashes.slice(1),
+		},
+	});
+	res.assertOk();
+	const cached = profiles.get(cacheProfileId);
+	const byHash = new Map(
+		(cached?.medias ?? []).map((media) => [media.mediaHash, media]),
+	);
+	mergeProfileEditIntoCaches({
+		cacheProfileId,
+		patch: {
+			medias: mediaHashes.map(
+				(mediaHash) =>
+					byHash.get(mediaHash) ?? {
+						mediaHash,
+						type: 0,
+						state: PROFILE_PHOTO_AWAITING_REVIEW,
+						reason: null,
+						takenOnGrindr: false,
+						createdAt: Date.now(),
+					},
+			),
+		},
+	});
+}
+
 export async function deleteProfilePhotos({
 	cacheProfileId,
 	mediaHashes,
@@ -358,18 +462,23 @@ export async function deleteProfilePhotos({
 	});
 }
 
-export async function getProfileUploadedPhotos() {
-	return await fetchRest("/v3.1/me/profile/images").then((res) =>
-		res.jsonParsed(
-			z.object({
-				medias: z.array(
-					z.object({
-						mediaHash: mediaHashPublicSchema,
-						type: z.int(),
-						state: z.int(),
-					}),
-				),
-			}),
-		),
+export async function getProfileUploadedPhotos({
+	selected,
+}: {
+	selected: boolean;
+}) {
+	return await fetchRest(`/v3.1/me/profile/images?selected=${selected}`).then(
+		(res) =>
+			res.jsonParsed(
+				z.object({
+					medias: z.array(
+						z.object({
+							mediaHash: mediaHashPublicSchema,
+							type: z.int(),
+							state: z.int(),
+						}),
+					),
+				}),
+			),
 	);
 }

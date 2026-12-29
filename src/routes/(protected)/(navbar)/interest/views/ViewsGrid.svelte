@@ -1,12 +1,21 @@
+<script module lang="ts">
+	let lastColumns: number | null = null;
+</script>
+
 <script lang="ts">
 	import { untrack } from "svelte";
 
-	import ApiErrorDisplay from "$lib/components/feedback/ApiErrorDisplay.svelte";
-	import DataRefreshControl from "$lib/components/feedback/DataRefreshControl.svelte";
-	import ScrollToTopButton from "$lib/components/shared/ScrollToTopButton.svelte";
-	import { Skeleton } from "$lib/components/ui/skeleton";
-	import { observeIntersection } from "$lib/util/observe-intersection";
-	import { restoreScrollOnce } from "$lib/util/scroll-restore.svelte";
+	import ApiErrorDisplay from "#lib/components/feedback/ApiErrorDisplay.svelte";
+	import DataRefreshControl from "#lib/components/feedback/DataRefreshControl.svelte";
+	import ScrollToTopButton from "#lib/components/shared/ScrollToTopButton.svelte";
+	import { Skeleton } from "#lib/components/ui/skeleton/index.ts";
+	import { t } from "#lib/i18n/index.ts";
+	import { observeIntersection } from "#lib/util/observe-intersection.ts";
+	import {
+		gridColumns,
+		RovingFocusState,
+	} from "#lib/util/roving-focus-state.svelte.ts";
+	import { restoreScrollOnce } from "#lib/util/scroll-restore.svelte.ts";
 	import EmptyViewsGrid from "./EmptyViewsGrid.svelte";
 	import UntrackedViewsGrid from "./UntrackedViewsGrid.svelte";
 	import ViewedPreview from "./ViewedPreview.svelte";
@@ -21,19 +30,70 @@
 		return state;
 	});
 
-	let container: HTMLDivElement | null = $state(null);
+	const grid = new RovingFocusState({
+		keys: () => views.views.map(({ key }) => key),
+		orientation: "grid",
+		wrap: "rows",
+		cells: (item) => [
+			item.querySelector<HTMLElement>(':scope > :is(a, [role="img"])') ??
+				item,
+		],
+		consumeAtEdge: ["left", "right"],
+		openerScope: "/interest/views",
+	});
 
-	restoreScrollOnce(() => container, views);
+	let container: HTMLDivElement | null = $state(null);
+	let columns = $state(lastColumns);
+
+	const rows = $derived.by(() => {
+		if (columns === null) return [];
+		const perRow = columns;
+		return Array.from(
+			{ length: Math.ceil(views.views.length / perRow) },
+			(_, index) => ({
+				index,
+				entries: views.views.slice(
+					index * perRow,
+					(index + 1) * perRow,
+				),
+			}),
+		);
+	});
+
+	restoreScrollOnce({ container: () => container, state: views });
+
+	function followColumns(grid: HTMLElement) {
+		const measure = () => {
+			const measured = Math.max(1, gridColumns(grid));
+			lastColumns = measured;
+			columns = measured;
+		};
+		measure();
+		const resize = new ResizeObserver(measure);
+		resize.observe(grid);
+		return () => resize.disconnect();
+	}
 </script>
 
 <div class="screen-nav-host">
+	{#if !views.loading && (views.views.length > 0 || !views.error)}
+		<DataRefreshControl
+			{container}
+			updating={views.refreshing}
+			failed={views.refreshFailed}
+			position="top"
+			onrefresh={() => void views.refresh()}
+		/>
+	{/if}
 	<div
 		bind:this={container}
-		class="pull-scroller"
+		data-slot="views-scroller"
+		class="pull-scroller scroll-pt-header-clear-16 scroll-pb-nav-clear overscroll-x-auto"
 		onscroll={() => (views.scrollY = container?.scrollTop ?? 0)}
 	>
 		<div
-			class="@container/photo-grid mx-auto flex min-h-overscrollable w-full max-w-120 flex-col gap-3 px-4 pt-header-clear-16 pb-nav-clear"
+			data-refresh-content
+			class="@container/photo-grid mx-auto min-h-overscrollable flex w-full max-w-120 flex-col gap-3 px-4 pt-header-clear-16 pb-nav-clear"
 		>
 			{#if views.loading}
 				<div class="photo-grid">
@@ -57,13 +117,32 @@
 			{:else if views.views.length === 0}
 				<EmptyViewsGrid />
 			{:else}
-				<div class="photo-grid">
-					{#each views.views as entry (entry.key)}
-						{#if entry.type === "profile"}
-							<ViewedProfile view={entry.profile} />
-						{:else}
-							<ViewedPreview preview={entry.preview} />
-						{/if}
+				<div
+					role="grid"
+					aria-label={t("interest.tabs.views")}
+					aria-rowcount={views.hasMore ? -1 : undefined}
+					class="photo-grid"
+					{@attach grid.container}
+					{@attach followColumns}
+				>
+					{#each rows as row (row.index)}
+						<div role="row" class="row contents">
+							{#each row.entries as entry (entry.key)}
+								{#if entry.type === "profile"}
+									<ViewedProfile
+										role="gridcell"
+										view={entry.profile}
+										{@attach grid.item(entry.key)}
+									/>
+								{:else}
+									<ViewedPreview
+										role="gridcell"
+										preview={entry.preview}
+										{@attach grid.item(entry.key)}
+									/>
+								{/if}
+							{/each}
+						</div>
 					{/each}
 				</div>
 				{#if views.hasMore}
@@ -78,13 +157,11 @@
 			{/if}
 		</div>
 	</div>
-	{#if !views.loading && (views.views.length > 0 || !views.error)}
-		<DataRefreshControl
-			{container}
-			updating={views.refreshing}
-			position="top"
-			onrefresh={() => void views.refresh()}
-		/>
-	{/if}
-	<ScrollToTopButton {container} class="bottom-nav-clear" />
+	<ScrollToTopButton
+		{container}
+		class="bottom-nav-clear"
+		onjump={({ keyboardFocused }) => {
+			if (keyboardFocused) void grid.focusFirst();
+		}}
+	/>
 </div>

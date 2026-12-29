@@ -1,6 +1,6 @@
 import z from "zod";
 
-import { arrayOfParsableEntries } from "$lib/model/tolerance";
+import { arrayOfParsableEntries } from "#lib/model/tolerance.ts";
 
 export const tagSchema = z.object({
 	tagId: z.int().nonnegative(),
@@ -34,3 +34,26 @@ export const profileTagsResponseSchema = arrayOfParsableEntries({
 });
 
 export type ProfileTagsResponse = z.infer<typeof profileTagsResponseSchema>;
+
+export const tagsOf = (languages: ProfileTagsResponse) =>
+	languages.flatMap((language) =>
+		language.categoryCollection.flatMap((category) => category.tags),
+	);
+
+export function tagTextByKey(languages: ProfileTagsResponse) {
+	const textByKey = new Map<string, string>();
+	for (const { key, text } of tagsOf(languages)) {
+		if (!textByKey.has(key)) textByKey.set(key, text);
+	}
+	return textByKey;
+}
+
+const TAG_KEYS_MOVED_TO_GENDERS = ["ftm", "mtf"];
+
+export const isTagKeyOffered = ({
+	key,
+	genderFilterFlag,
+}: {
+	key: string;
+	genderFilterFlag: boolean;
+}) => !genderFilterFlag || !TAG_KEYS_MOVED_TO_GENDERS.includes(key);

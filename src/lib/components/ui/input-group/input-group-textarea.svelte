@@ -1,8 +1,8 @@
 <script lang="ts">
 	import type { ComponentProps } from "svelte";
 
-	import { Textarea } from "$lib/components/ui/textarea/index.js";
-	import { cn } from "$lib/util/utils.js";
+	import { Textarea } from "#lib/components/ui/textarea/index.ts";
+	import { cn } from "#lib/util/utils.ts";
 
 	let {
 		ref = $bindable(null),
@@ -16,7 +16,7 @@
 	bind:ref
 	data-slot="input-group-control"
 	class={cn(
-		"flex-1 resize-none rounded-none border-0 bg-transparent py-2.5 shadow-none ring-0 focus-visible:ring-0 aria-invalid:ring-0 dark:bg-transparent",
+		"flex-1 resize-none rounded-none border-0 bg-transparent py-2.5 shadow-none ring-0 outline-none not-can-hover:focus-visible:ring-0 aria-invalid:ring-0 dark:bg-transparent",
 		className,
 	)}
 	bind:value

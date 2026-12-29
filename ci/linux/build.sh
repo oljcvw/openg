@@ -16,23 +16,34 @@ export CXXFLAGS="${CXXFLAGS:-} $prefixMaps"
 export NODE_OPTIONS="${NODE_OPTIONS:---max-old-space-size=4096}"
 
 cd /work
+# dpkg-parsechangelog only warns about malformed entries
+if ! news_warnings=$(dpkg-parsechangelog -l ci/linux/NEWS.Debian --all 2>&1 >/dev/null) || [ -n "$news_warnings" ]; then
+	echo "FATAL: ci/linux/NEWS.Debian: $news_warnings" >&2
+	exit 1
+fi
 # bun's tarball extraction and hardlink install both break on overlayfs, so
 # keep the cache on the mounted filesystem and copy instead of hardlinking.
 export BUN_INSTALL_CACHE_DIR="${BUN_INSTALL_CACHE_DIR:-/work/.bun-cache}"
 bun install --frozen-lockfile --backend copyfile
-bun run tauri build --bundles deb
 
 out="/work/src-tauri/target/release"
 bin="$out/open-grind"
+rm -rf "$out/bundle/deb" "$out/bundle/appimage"
+bun run tauri build --bundles deb
 
 # tauri-bundler walks directories unsorted and stamps wall-clock mtimes into
 # both tars and the ar header, so the .deb never reproduces as built:
 # https://github.com/tauri-apps/tauri/issues/13612
 set -- "$out"/bundle/deb/*.deb
+[ -e "$1" ] || set --
 [ "$#" -eq 1 ] || { echo "FATAL: expected one .deb, found $#" >&2; exit 1; }
 bundled=$1
 work=$(mktemp -d)
 dpkg-deb --raw-extract "$bundled" "$work/root"
+news=usr/share/doc/open-grind/NEWS.Debian.gz
+mkdir -p "$work/root/${news%/*}"
+gzip -9n < ci/linux/NEWS.Debian > "$work/root/$news"
+(cd "$work/root" && md5sum "$news") >> "$work/root/DEBIAN/md5sums"
 LC_ALL=C sort -k2 -o "$work/root/DEBIAN/md5sums" "$work/root/DEBIAN/md5sums"
 find "$work/root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 # tauri-bundler sums directory entry sizes into Installed-Size, and those are
@@ -41,7 +52,15 @@ find "$work/root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 files_kib=$(cd "$work/root" && find . -path ./DEBIAN -prune -o -type f -printf '%s\n' | awk '{ s += int(($1 + 1023) / 1024) } END { print s + 0 }')
 dirs=$(cd "$work/root" && find . -path ./DEBIAN -prune -o -type d -print | wc -l)
 sed -i "s/^Installed-Size: .*/Installed-Size: $((files_kib + dirs))/" "$work/root/DEBIAN/control"
-version=$(sed -n 's/^[[:space:]]*"version": "\([^"]*\)".*/\1/p' src-tauri/tauri.conf.json | head -1)
+. ci/version.sh
+version=$(json_version src-tauri/tauri.conf.json)
+control_version=$(deb_version "$version")
+# apt users installed 0.1.0-beta.5.1 before deb_version existed, so nothing may sort below it
+dpkg --compare-versions "$control_version" gt 0.1.0-beta.5.1 || {
+	echo "FATAL: deb version $control_version would not upgrade 0.1.0-beta.5.1" >&2
+	exit 1
+}
+sed -i "s/^Version: .*/Version: $control_version/" "$work/root/DEBIAN/control"
 case "$(uname -m)" in aarch64) arch=arm64 ;; *) arch=$(uname -m) ;; esac
 deb="$out/bundle/deb/open-grind-v$version-linux-$arch.deb"
 dpkg-deb --root-owner-group -Zgzip -z9 --uniform-compression -b "$work/root" "$deb"

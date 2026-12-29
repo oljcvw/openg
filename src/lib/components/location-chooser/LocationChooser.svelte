@@ -2,21 +2,21 @@
 	import { untrack } from "svelte";
 
 	import {
-		getPreferencesSnapshot,
 		preferencesLoaded,
-	} from "$lib/app-data/preferences.svelte";
-	import Button from "$lib/components/ui/button/button.svelte";
-	import { Label } from "$lib/components/ui/label";
-	import * as ResponsiveDialog from "$lib/components/ui/responsive-dialog";
-	import Spinner from "$lib/components/ui/spinner/spinner.svelte";
-	import { Switch } from "$lib/components/ui/switch";
-	import { autoLocation } from "$lib/location/auto-location";
-	import { reportLocationFailure } from "$lib/location/location-feedback";
-	import { locationRequest } from "$lib/location/location-request.svelte";
-	import { encodeGeohash } from "$lib/model/geohash";
-	import { isMobilePlatform } from "$lib/platform/os";
+		preferencesSnapshot,
+	} from "#lib/app-data/preferences.svelte.ts";
+	import Button from "#lib/components/ui/button/button.svelte";
+	import { Label } from "#lib/components/ui/label/index.ts";
+	import * as ResponsiveDialog from "#lib/components/ui/responsive-dialog/index.ts";
+	import { Switch } from "#lib/components/ui/switch/index.ts";
+	import { t } from "#lib/i18n/index.ts";
+	import { autoLocation } from "#lib/location/auto-location.ts";
+	import { reportLocationFailure } from "#lib/location/location-feedback.ts";
+	import { locationRequest } from "#lib/location/location-request.svelte.ts";
+	import { encodeGeohash } from "#lib/model/geohash.ts";
+	import { isMobilePlatform } from "#lib/platform/os.ts";
 	import { PIN_ZOOM } from "./constants";
-	import type GeoMapPickerComponent from "./GeoMapPicker.svelte";
+	import GeoMapPicker from "./GeoMapPicker.svelte";
 
 	let {
 		onSubmit,
@@ -28,14 +28,14 @@
 			autoUpdateLocation: boolean;
 		}) => void;
 		open: boolean;
-		pinPos?: { lat: number; lon: number; zoom: number } | undefined;
+		pinPos?: { lat: number; lon: number } | undefined;
 	} = $props();
 
 	const gpsAvailable = isMobilePlatform();
 
 	let pendingAutoUpdate = $state<boolean | null>(null);
 	const autoUpdateLocation = $derived(
-		pendingAutoUpdate ?? getPreferencesSnapshot().autoUpdateLocation,
+		pendingAutoUpdate ?? preferencesSnapshot().autoUpdateLocation,
 	);
 
 	async function setAutoUpdateLocation(enabled: boolean) {
@@ -53,8 +53,7 @@
 	const fix = $derived(locationRequest.lastFix);
 	$effect(() => {
 		if (!autoUpdateLocation || !fix) return;
-		const zoom = untrack(() => pinPos?.zoom) ?? PIN_ZOOM;
-		pinPos = { lat: fix.lat, lon: fix.lon, zoom };
+		pinPos = { lat: fix.lat, lon: fix.lon };
 	});
 
 	$effect(() => {
@@ -77,50 +76,19 @@
 		open = false;
 		void onSubmit(submission);
 	}
-
-	let geoMapPicker: GeoMapPickerComponent | null = $state(null);
-
-	let pendingCenter: { lat: number; lon: number; zoom: number } | null =
-		$state(null);
-	export function centerAt({
-		lat,
-		lon,
-		zoom,
-	}: {
-		lat: number;
-		lon: number;
-		zoom: number;
-	}) {
-		if (!geoMapPicker) {
-			pendingCenter = { lat, lon, zoom };
-		} else {
-			geoMapPicker.centerAt({ lat, lon, zoom });
-		}
-	}
-
-	$effect(() => {
-		if (pendingCenter && geoMapPicker) {
-			geoMapPicker.centerAt(pendingCenter);
-			pendingCenter = null;
-		}
-	});
 </script>
 
 {#snippet mapPicker()}
-	{#await import("./GeoMapPicker.svelte")}
-		<div class="flex h-full items-center justify-center">
-			<Spinner class="size-8" />
-		</div>
-	{:then { default: GeoMapPicker }}
-		<GeoMapPicker
-			bind:pinPos
-			bind:this={geoMapPicker}
-			locked={autoUpdateLocation}
-		/>
-	{/await}
+	<GeoMapPicker
+		bind:pinPos
+		initialView={pinPos ? { ...pinPos, zoom: PIN_ZOOM } : undefined}
+		locked={autoUpdateLocation}
+	/>
 {/snippet}
 {#snippet saveButton()}
-	<Button type="submit" disabled={!pinPos} onclick={onSubmitPin}>Save</Button>
+	<Button type="submit" disabled={!pinPos} onclick={onSubmitPin}>
+		{t("common.actions.save")}
+	</Button>
 {/snippet}
 {#snippet trackGpsAutomaticallySwitcher(opts?: {
 	class: import("svelte/elements").ClassValue;
@@ -129,12 +97,15 @@
 		<Switch
 			id="track-gps-automatically"
 			disabled={!preferencesLoaded()}
+			data-autofocus={autoUpdateLocation || undefined}
 			bind:checked={
 				() => autoUpdateLocation,
 				(newValue: boolean) => void setAutoUpdateLocation(newValue)
 			}
 		/>
-		<span class="truncate py-1">Update automatically using GPS</span>
+		<span class="min-w-0 py-1 leading-snug">
+			{t("browse.locationChooser.autoUpdate")}
+		</span>
 	</Label>
 {/snippet}
 <ResponsiveDialog.Root bind:open>
@@ -143,11 +114,14 @@
 			class="flex flex-col"
 			dialogClass="h-[calc(var(--screen-safe)-4rem)] sm:max-w-200"
 			drawerClass="mt-0! mb-(--safe-area-bottom) h-full!"
+			data-autofocus
 		>
 			<ResponsiveDialog.Header class="sr-only">
-				<ResponsiveDialog.Title>Choose location</ResponsiveDialog.Title>
+				<ResponsiveDialog.Title>
+					{t("browse.locationChooser.a11y.title")}
+				</ResponsiveDialog.Title>
 				<ResponsiveDialog.Description>
-					Drag the map to place the pin where you want to browse from.
+					{t("browse.locationChooser.a11y.description")}
 				</ResponsiveDialog.Description>
 			</ResponsiveDialog.Header>
 			<div

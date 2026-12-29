@@ -1,16 +1,20 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { installTauriShim, TrustedTouch } from "./support/app";
+import {
+	hoverPen,
+	installTauriShim,
+	MESSAGE_ROW,
+	TrustedTouch,
+} from "./support/app";
 
 const CONVERSATION = "/chat/100001:123456000";
-const MESSAGE_ROW = '[role="button"][tabindex="0"]';
 const REACTABLE = "Sed do eiusmod tempor incididunt?";
 const REACT_BUTTON = { name: "React with fire" };
 const HINT = "Double tap to";
 const CHIP = 'img[alt="Fire reaction"]';
 
 async function openConversation(page: Page) {
-	await installTauriShim(page);
+	await installTauriShim(page, { platform: "macos" });
 	await page.goto(CONVERSATION);
 	await page.locator(MESSAGE_ROW).first().waitFor({ timeout: 60_000 });
 }
@@ -20,7 +24,6 @@ function reactable(page: Page) {
 }
 
 test.describe("with a cursor", () => {
-	// the shared context emulates a touchscreen, where the button never shows
 	test.use({ hasTouch: false });
 
 	test("the menu offers the reaction as a button, since no finger can double-tap", async ({
@@ -29,14 +32,32 @@ test.describe("with a cursor", () => {
 		await openConversation(page);
 		await reactable(page).click({ button: "right" });
 
-		const react = page.getByRole("button", REACT_BUTTON);
+		const react = page.getByRole("menuitem", REACT_BUTTON);
 		await expect(react).toBeVisible();
 		await expect(page.getByText(HINT)).toBeHidden();
 
 		await react.click();
 
-		await expect(page.getByRole("button", REACT_BUTTON)).toBeHidden();
+		await expect(page.getByRole("menuitem", REACT_BUTTON)).toBeHidden();
 		await expect(reactable(page).locator(CHIP)).toBeVisible();
+	});
+
+	test("a reaction stays out of text selection while its bubble can be selected", async ({
+		page,
+	}) => {
+		await openConversation(page);
+		const chip = page.locator(CHIP).first();
+		await chip.waitFor();
+
+		const selectable = await chip.evaluate((image) =>
+			[
+				image.closest('[data-slot="message-bubble"]'),
+				image.parentElement,
+				image,
+			].map((part) => part && getComputedStyle(part).userSelect),
+		);
+
+		expect(selectable).toEqual(["text", "none", "none"]);
 	});
 
 	test("our own message offers no reaction, in the menu or otherwise", async ({
@@ -52,20 +73,32 @@ test.describe("with a cursor", () => {
 
 		await own.click({ button: "right" });
 
-		await expect(page.getByRole("button", { name: "Reply" })).toBeVisible();
-		await expect(page.getByRole("button", REACT_BUTTON)).toHaveCount(0);
+		await expect(
+			page.getByRole("menuitem", { name: "Reply" }),
+		).toBeVisible();
+		await expect(page.getByRole("menuitem", REACT_BUTTON)).toHaveCount(0);
 		await expect(page.getByText(HINT)).toBeHidden();
 	});
 });
 
-test("a touchscreen keeps the double-tap hint instead of the button", async ({
+test("the menu header follows the pointer in use: a finger gets the double-tap hint, a hovering pen the button", async ({
 	page,
 }) => {
 	await openConversation(page);
-	await reactable(page).click({ button: "right" });
+	const bubble = reactable(page);
+	await bubble.scrollIntoViewIfNeeded();
+
+	await hoverPen({ page, target: bubble });
+	await bubble.tap();
+	await bubble.dispatchEvent("contextmenu");
 
 	await expect(page.getByText(HINT)).toBeVisible();
-	await expect(page.getByRole("button", REACT_BUTTON)).toBeHidden();
+	await expect(page.getByRole("menuitem", REACT_BUTTON)).toBeHidden();
+
+	await hoverPen({ page, target: page.getByText(HINT) });
+
+	await expect(page.getByRole("menuitem", REACT_BUTTON)).toBeVisible();
+	await expect(page.getByText(HINT)).toBeHidden();
 });
 
 test("a double tap still reacts on a touchscreen", async ({ page }) => {

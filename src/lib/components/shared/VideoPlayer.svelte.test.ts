@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render } from "@testing-library/svelte";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, within } from "@testing-library/svelte";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { PSEUDO_MESSAGE } from "#lib/i18n/fixtures/pseudo-message.ts";
+import { setLocale, SOURCE_LOCALE } from "#lib/i18n/index.ts";
 import VideoPlayer from "./VideoPlayer.svelte";
 
 const CONTROLS = "[data-pswp-interactive]";
@@ -67,10 +69,39 @@ function pointer(
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("VideoPlayer", () => {
-	afterEach(cleanup);
+	afterEach(async () => {
+		cleanup();
+		vi.restoreAllMocks();
+		await setLocale({ locale: SOURCE_LOCALE });
+	});
 
 	it("opens with the controls up", () => {
 		expect(player().controls()).not.toBeNull();
+	});
+
+	it("shows the first frame when there is no cover", () => {
+		const { video } = player();
+		expect(video.hasAttribute("poster")).toBe(false);
+		expect(video.getAttribute("src")).toBe(`${SRC}#t=0.001`);
+	});
+
+	it("keeps the cover as the poster and the source as given", () => {
+		const { container } = render(VideoPlayer, {
+			props: { src: SRC, poster: "ogmedia://media/a.cover" },
+		});
+		const video = container.querySelector("video");
+		expect(video?.getAttribute("poster")).toBe("ogmedia://media/a.cover");
+		expect(video?.getAttribute("src")).toBe(SRC);
+	});
+
+	it("plays once unless asked to loop", () => {
+		expect(player().video.loop).toBe(false);
+		cleanup();
+
+		const { container } = render(VideoPlayer, {
+			props: { src: SRC, poster: null, loop: true },
+		});
+		expect(container.querySelector("video")?.loop).toBe(true);
 	});
 
 	it("keeps the controls up while a mouse moves onto them", async () => {
@@ -122,6 +153,7 @@ describe("VideoPlayer", () => {
 		const { surface, controls } = player();
 		const seek = controls()!.querySelector<HTMLElement>('[role="slider"]')!;
 
+		await fireEvent.keyDown(document.body, { key: "Tab" });
 		seek.focus();
 		await pointer(surface, "pointerleave", "mouse", false);
 		await settled();
@@ -144,6 +176,34 @@ describe("VideoPlayer", () => {
 
 		expect(controls()).not.toBeNull();
 		expect(document.activeElement).toBe(buttons.at(-1));
+	});
+
+	it("names its controls in the active locale", async () => {
+		vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+		vi.spyOn(HTMLMediaElement.prototype, "pause").mockReturnValue();
+		const { controls } = player();
+		const names = () =>
+			[...controls()!.querySelectorAll("button, [role='slider']")].map(
+				(control) => control.getAttribute("aria-label"),
+			);
+		const toggle = async () => {
+			for (const button of within(controls()!).getAllByRole("button"))
+				await fireEvent.click(button);
+		};
+
+		expect(names()).toEqual(["Play", "Seek", "Unmute"]);
+		await toggle();
+		expect(names()).toEqual(["Pause", "Seek", "Mute"]);
+
+		await setLocale({ locale: "en-XA" });
+		const playing = names();
+		await toggle();
+		const paused = names();
+
+		for (const name of [...playing, ...paused])
+			expect(name).toMatch(PSEUDO_MESSAGE);
+		expect(paused[1]).toBe(playing[1]);
+		expect(new Set([...playing, ...paused]).size).toBe(5);
 	});
 
 	it("reports a decode failure without retrying, because a retry cannot help", async () => {
@@ -225,5 +285,41 @@ describe("VideoPlayer", () => {
 
 		expect(ready).toBe(1);
 		expect(failures).toHaveLength(0);
+	});
+
+	it("releases its source once it is gone", () => {
+		const { video } = player();
+		const sourcesAtLoad: (string | null)[] = [];
+		video.load = () => {
+			sourcesAtLoad.push(video.getAttribute("src"));
+		};
+
+		cleanup();
+
+		expect(sourcesAtLoad).toEqual([null]);
+	});
+
+	it("keeps one seek in flight and applies only the newest queued target", async () => {
+		const { container, video } = player();
+		let seeking = false;
+		Object.defineProperty(video, "seeking", { get: () => seeking });
+		Object.defineProperty(video, "duration", {
+			value: 60,
+			configurable: true,
+		});
+		await fireEvent(video, new Event("durationchange"));
+		const slider = container.querySelector<HTMLElement>('[role="slider"]')!;
+
+		await fireEvent.keyDown(slider, { key: "End" });
+		expect(video.currentTime).toBe(60);
+		seeking = true;
+		await fireEvent.keyDown(slider, { key: "Home" });
+		await fireEvent.keyDown(slider, { key: "ArrowRight" });
+		expect(video.currentTime).toBe(60);
+		expect(slider.getAttribute("aria-valuenow")).toBe("5");
+
+		seeking = false;
+		await fireEvent(video, new Event("seeked"));
+		expect(video.currentTime).toBe(5);
 	});
 });

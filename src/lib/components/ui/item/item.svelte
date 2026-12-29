@@ -2,7 +2,7 @@
 	import { tv, type VariantProps } from "tailwind-variants";
 
 	export const itemVariants = tv({
-		base: "group/item flex w-full flex-wrap items-center rounded-2xl border text-sm transition-colors duration-100 outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 [a]:transition-colors [a]:hover:bg-muted",
+		base: "group/item flex w-full flex-wrap items-center rounded-2xl border text-sm transition-colors duration-100 [a]:transition-colors [a]:hover:bg-muted",
 		variants: {
 			variant: {
 				default: "border-transparent",
@@ -26,7 +26,7 @@
 	import type { Snippet } from "svelte";
 	import type { HTMLAttributes } from "svelte/elements";
 
-	import { cn, type WithElementRef } from "$lib/util/utils.js";
+	import { cn, type WithElementRef } from "#lib/util/utils.ts";
 
 	let {
 		ref = $bindable(null),

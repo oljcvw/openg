@@ -1,20 +1,16 @@
-#[cfg(target_os = "android")]
-mod android;
 mod dialog;
 mod web;
 
 use std::sync::Arc;
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 
 use crate::api::oauth::{OauthBridge, OauthProvider};
 use crate::error::AppError;
 
 pub struct Facebook;
 
-impl OauthProvider for Facebook {
-	const NAME: &'static str = "Facebook";
-}
+impl OauthProvider for Facebook {}
 
 pub type FacebookOauthBridge = OauthBridge<Facebook>;
 
@@ -28,7 +24,9 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 					"org.opengrind.facebookoauth",
 					"FacebookOauthPlugin",
 				)?;
-				app.manage(android::AndroidFacebookOauth { handle });
+				app.manage(crate::api::oauth::android::SignInActivity::<
+					Facebook,
+				>::new(handle));
 			}
 			#[cfg(target_os = "windows")]
 			crate::api::oauth::sweep_oauth_data_dirs(app);
@@ -37,10 +35,10 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 		.build()
 }
 
-pub async fn forget_sign_in_profile(app: &AppHandle) {
+pub async fn forget_sign_in_profile<R: Runtime>(app: &AppHandle<R>) {
 	#[cfg(target_os = "android")]
-	android::clear_profile(app).await;
-	#[cfg(not(target_os = "android"))]
+	crate::api::oauth::android::clear_profile::<Facebook, R>(app).await;
+	#[cfg(any(target_os = "ios", desktop))]
 	let _ = app;
 }
 

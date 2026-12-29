@@ -50,11 +50,7 @@ Releases are signed with [minisign](https://jedisct1.github.io/minisign/) key:
 RWReleaseOpenGrindurRQcmR+NovOaU5IEU3LM5l6TcXJvOGYw2m4O+
 ```
 
-Each artifact ships a detached `.minisig` next to it:
-
-```bash
-minisign -Vm open-grind.apk -P RWReleaseOpenGrindurRQcmR+NovOaU5IEU3LM5l6TcXJvOGYw2m4O+
-```
+Each artifact ships a detached `.minisig` next to it — see [Verify minisign signature](./BUILDING.md#verify-minisign-signature).
 
 ## Platforms signing
 
@@ -63,6 +59,20 @@ Android JKS SHA-256 fingerprint:
 ```
 2805fdd8f0badb9424d3244c5e5b3473cef5b8798ec1117382e89eda45c3658c
 ```
+
+Apple Developer team ID:
+
+```
+L3W5ZXTBAF
+```
+
+Google Play code transparency key SHA-256 fingerprint:
+
+```
+0bb3cac7023f0871c31402be5c3ac3ed7ff01b7fa1dd74fcfa13072f07b83ab5
+```
+
+Google Play delivers APKs signed with a key Google holds, so this key signs the list of code hashes inside them instead — see [Verify Google Play install](./BUILDING.md#verify-google-play-install).
 
 ## Governance certification
 

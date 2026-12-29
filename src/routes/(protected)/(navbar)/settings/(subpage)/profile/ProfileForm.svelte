@@ -1,39 +1,45 @@
 <script lang="ts">
-	import {
-		FacebookLogoIcon,
-		InstagramLogoIcon,
-		XLogoIcon,
-	} from "phosphor-svelte";
+	import FacebookLogoIcon from "phosphor-svelte/lib/FacebookLogoIcon";
+	import InstagramLogoIcon from "phosphor-svelte/lib/InstagramLogoIcon";
+	import XLogoIcon from "phosphor-svelte/lib/XLogoIcon";
 	import { untrack } from "svelte";
 	import { toast } from "svelte-sonner";
-	import { expoOut } from "svelte/easing";
-	import { fly } from "svelte/transition";
 
-	import { showErrorToast } from "$lib/api/error-toast";
-	import { ProfileModerationError } from "$lib/api/users/profile-moderation";
+	import { showErrorToast } from "#lib/api/error-toast.ts";
 	import {
-		deleteProfilePhotos,
+		isTagKeyOfferedNow,
+		isTribeOfferedNow,
+	} from "#lib/api/feature-flags-state.svelte.ts";
+	import { ProfileModerationError } from "#lib/api/users/profile-moderation.ts";
+	import {
 		type ProfileUpdate,
 		updateOwnProfile,
-	} from "$lib/api/users/profiles";
-	import Field from "$lib/components/fields/Field.svelte";
-	import MultilineField from "$lib/components/fields/MultilineField.svelte";
-	import TextField from "$lib/components/fields/TextField.svelte";
-	import { Button } from "$lib/components/ui/button";
-	import { WheelPicker } from "$lib/components/ui/carousel";
-	import { Spinner } from "$lib/components/ui/spinner";
-	import { type Profile } from "$lib/model/users/profiles";
-	import { deepEqual } from "$lib/util/deep-equal";
-	import type { Gender } from "$lib/model/users/genders";
-	import type { Pronoun } from "$lib/model/users/pronouns";
-	import type { ProfileTagsResponse } from "$lib/model/users/tags";
+	} from "#lib/api/users/profiles.ts";
+	import Field from "#lib/components/fields/Field.svelte";
+	import MultilineField from "#lib/components/fields/MultilineField.svelte";
+	import TextField from "#lib/components/fields/TextField.svelte";
+	import SaveChangesBar from "#lib/components/shared/SaveChangesBar.svelte";
+	import { guardUnsavedChanges } from "#lib/components/shared/unsaved-changes-guard.svelte.ts";
+	import { WheelPicker } from "#lib/components/ui/carousel/index.ts";
+	import { t } from "#lib/i18n/index.ts";
+	import {
+		type Profile,
+		PROFILE_PHOTO_AWAITING_REVIEW,
+	} from "#lib/model/users/profiles.ts";
+	import { deepEqual } from "#lib/util/deep-equal.ts";
+	import type { Gender } from "#lib/model/users/genders.ts";
+	import type { Pronoun } from "#lib/model/users/pronouns.ts";
+	import type { ProfileTagsResponse } from "#lib/model/users/tags.ts";
+	import { bannedTermsDetail } from "./banned-terms";
 	import ComboField from "./fields/ComboField.svelte";
 	import DateField from "./fields/DateField.svelte";
+	import FieldPair from "./fields/FieldPair.svelte";
+	import HeightField from "./fields/HeightField.svelte";
 	import MultiSelectField from "./fields/MultiSelectField.svelte";
-	import NumberField from "./fields/NumberField.svelte";
 	import SelectField from "./fields/SelectField.svelte";
 	import SocialField from "./fields/SocialField.svelte";
 	import SwitchRow from "./fields/SwitchRow.svelte";
+	import WeightField from "./fields/WeightField.svelte";
 	import {
 		ageRange,
 		bodyTypeOptions,
@@ -43,7 +49,6 @@
 		ethnicityOptions,
 		fieldLimits,
 		healthOptions,
-		heightCmRange,
 		hivOptions,
 		lookingForOptions,
 		maxProfileGenders,
@@ -55,8 +60,9 @@
 		relationshipOptions,
 		tribeOptions,
 		vaccineOptions,
-		weightKgRange,
 	} from "./options";
+	import { saveProfilePhotoOrder } from "./profile-photo-order";
+	import ProfileFormSection from "./ProfileFormSection.svelte";
 	import ProfilePicturesUpload from "./ProfilePicturesUpload.svelte";
 
 	let {
@@ -81,7 +87,7 @@
 	const { options: pronounOptions, resolveLabel: resolvePronounLabel } =
 		untrack(() => buildPronounOptions(pronouns));
 	const { options: tagOptions, resolveLabel: resolveTagLabel } = untrack(() =>
-		buildTagOptions(tags),
+		buildTagOptions({ tags, isOffered: isTagKeyOfferedNow }),
 	);
 
 	const initial = untrack(() => $state.snapshot(profile));
@@ -89,7 +95,7 @@
 	let form = $state({
 		displayName: initial.displayName ?? "",
 		aboutMe: initial.aboutMe ?? "",
-		profileTags: [...initial.profileTags],
+		profileTags: initial.profileTags.filter(isTagKeyOfferedNow),
 		genderIds: [...(initial.genders ?? [])],
 		pronounIds: [...(initial.pronouns ?? [])],
 		age: initial.age ?? ageRange.min,
@@ -105,7 +111,7 @@
 		ethnicity: initial.ethnicity,
 		relationshipStatus: initial.relationshipStatus,
 		showTribes: initial.showTribes,
-		grindrTribes: [...initial.grindrTribes],
+		grindrTribes: initial.grindrTribes.filter(isTribeOfferedNow),
 		tribesImInto: [...(initial.tribesImInto ?? [])],
 		lookingFor: [...initial.lookingFor],
 		meetAt: [...(initial.meetAt ?? [])],
@@ -117,7 +123,11 @@
 		instagram: initial.socialNetworks.instagram?.userId ?? null,
 		twitter: initial.socialNetworks.twitter?.userId ?? null,
 		facebook: initial.socialNetworks.facebook?.userId ?? null,
-		medias: initial.medias.map((media) => ({ mediaHash: media.mediaHash })),
+		medias: initial.medias.map((media) => ({
+			mediaHash: media.mediaHash,
+			pending: media.state === PROFILE_PHOTO_AWAITING_REVIEW,
+		})),
+		removedPhotos: [] as string[],
 	});
 
 	let saving = $state(false);
@@ -127,6 +137,8 @@
 
 	let savedForm = $state.raw($state.snapshot(form));
 	const dirty = $derived(!deepEqual($state.snapshot(form), savedForm));
+
+	guardUnsavedChanges(() => dirty && !saving);
 
 	async function save() {
 		if (saving || aboutMeOverLimit || !dirty) return;
@@ -170,35 +182,38 @@
 			showDistance: initial.showDistance,
 			profileTags: sent.profileTags,
 		} satisfies ProfileUpdate;
-		const currentHashes = new Set(
-			sent.medias.map((media) => media.mediaHash),
+		const removedPhotos = new Set(sent.removedPhotos);
+		const keptPhotos = sent.medias.filter(
+			(media) => !removedPhotos.has(media.mediaHash),
 		);
-		const removedHashes = savedForm.medias
-			.map((media) => media.mediaHash)
-			.filter((hash) => !currentHashes.has(hash));
 		try {
 			await Promise.all([
 				updateOwnProfile({
 					cacheProfileId: ourProfileId,
 					profile: body,
 				}),
-				deleteProfilePhotos({
+				saveProfilePhotoOrder({
 					cacheProfileId: ourProfileId,
-					mediaHashes: removedHashes,
+					saved: savedForm.medias.map((media) => media.mediaHash),
+					kept: keptPhotos.map((media) => media.mediaHash),
 				}),
 			]);
-			savedForm = sent;
-			toast.success("Profile updated");
+			form.medias = form.medias.filter(
+				(media) => !removedPhotos.has(media.mediaHash),
+			);
+			form.removedPhotos = [];
+			savedForm = { ...sent, medias: keptPhotos, removedPhotos: [] };
+			toast.success(t("settings.profile.saved"));
 		} catch (error) {
 			if (error instanceof ProfileModerationError) {
-				const detail = error.rejected
-					.map((r) => `${r.field}: ${r.terms.join(", ")}`)
-					.join("; ");
-				toast.error("Couldn't save — these terms aren't allowed", {
-					description: detail || undefined,
+				toast.error(t("settings.profile.errors.bannedTerms"), {
+					description: bannedTermsDetail(error.rejected) || undefined,
 				});
 			} else {
-				showErrorToast({ label: "Failed to update profile", error });
+				showErrorToast({
+					label: t("settings.profile.errors.saveFailed"),
+					error,
+				});
 			}
 		} finally {
 			saving = false;
@@ -206,164 +221,180 @@
 	}
 </script>
 
-<form class="flex flex-col gap-6" onsubmit={(event) => event.preventDefault()}>
+<form
+	data-slot="profile-form"
+	class="flex grow flex-col gap-6"
+	onsubmit={(event) => event.preventDefault()}
+>
 	<fieldset disabled={saving} class="contents">
-		<section class="flex flex-col gap-3">
-			<h2>Photos</h2>
-			<ProfilePicturesUpload bind:medias={form.medias} />
-		</section>
+		<ProfileFormSection title={t("settings.profile.sections.photos")}>
+			<ProfilePicturesUpload
+				bind:medias={form.medias}
+				bind:removed={form.removedPhotos}
+				{ourProfileId}
+				disabled={saving}
+			/>
+		</ProfileFormSection>
 
-		<section class="flex flex-col gap-3">
+		<ProfileFormSection title={t("settings.profile.sections.basics")}>
 			<TextField
-				label="Display name"
+				label={t("settings.profile.fields.displayName")}
 				bind:value={form.displayName}
 				maxLength={fieldLimits.displayName}
-				placeholder="Everyone will see this on the grid..."
+				placeholder={t("settings.profile.placeholders.displayName")}
 			/>
-			<MultilineField
-				label="About me"
-				bind:value={form.aboutMe}
-				maxLength={fieldLimits.aboutMe}
-				placeholder="Tell people who you are and what you're looking for (not what you're not looking for)"
+			<FieldPair>
+				<Field label={t("settings.profile.fields.age")}>
+					{#snippet picker({ labelId })}
+						<WheelPicker
+							bind:value={form.age}
+							min={ageRange.min}
+							max={ageRange.max}
+							unit={t("settings.profile.age.unit", {
+								count: form.age,
+							})}
+							valueText={(age) =>
+								t("settings.profile.age.a11y.value", {
+									count: age,
+								})}
+							disabled={saving}
+							aria-labelledby={labelId}
+						/>
+					{/snippet}
+				</Field>
+				<SwitchRow
+					label={t("settings.profile.fields.showAge")}
+					bind:checked={form.showAge}
+				/>
+			</FieldPair>
+			<FieldPair>
+				<SelectField
+					label={t("settings.profile.fields.position")}
+					bind:value={form.sexualPosition}
+					options={positionOptions}
+				/>
+				<SwitchRow
+					label={t("settings.profile.fields.showPosition")}
+					bind:checked={form.showPosition}
+				/>
+			</FieldPair>
+			<HeightField bind:value={form.height} />
+			<WeightField bind:value={form.weightKg} />
+			<SelectField
+				label={t("settings.profile.fields.bodyType")}
+				bind:value={form.bodyType}
+				options={bodyTypeOptions}
 			/>
+		</ProfileFormSection>
+
+		<ProfileFormSection title={t("settings.profile.sections.about")}>
 			<ComboField
-				label="Tags"
+				label={t("settings.profile.fields.tags")}
 				bind:values={form.profileTags}
 				options={tagOptions}
 				resolveLabel={resolveTagLabel}
 				max={maxProfileTags}
-				searchPlaceholder="Search tags..."
+				searchPlaceholder={t("common.tags.searchPlaceholder")}
 			/>
-		</section>
+			<MultilineField
+				label={t("settings.profile.fields.aboutMe")}
+				bind:value={form.aboutMe}
+				maxLength={fieldLimits.aboutMe}
+				placeholder={t("settings.profile.placeholders.aboutMe")}
+			/>
+		</ProfileFormSection>
 
-		<section class="flex flex-col gap-3">
-			<h2>Identity</h2>
+		<ProfileFormSection title={t("common.profileSections.stats")}>
 			<ComboField
-				label="Gender"
+				label={t("settings.profile.fields.gender")}
 				bind:values={form.genderIds}
 				options={genderOptions}
 				resolveLabel={resolveGenderLabel}
 				exclude={genderExclusions}
 				max={maxProfileGenders}
-				searchPlaceholder="Search genders..."
+				searchPlaceholder={t(
+					"settings.profile.placeholders.searchGenders",
+				)}
 			/>
 			<ComboField
-				label="Pronouns"
+				label={t("settings.profile.fields.pronouns")}
 				bind:values={form.pronounIds}
 				options={pronounOptions}
 				resolveLabel={resolvePronounLabel}
 				max={maxProfilePronouns}
-				searchPlaceholder="Search pronouns..."
+				searchPlaceholder={t(
+					"settings.profile.placeholders.searchPronouns",
+				)}
 			/>
-		</section>
-
-		<section class="flex flex-col gap-3">
-			<h2>Stats</h2>
-			<Field label="Age">
-				<WheelPicker
-					bind:value={form.age}
-					min={ageRange.min}
-					max={ageRange.max}
-					label="years"
-					disabled={saving}
+			<FieldPair>
+				<MultiSelectField
+					label={t("settings.profile.fields.myTribes")}
+					bind:values={form.grindrTribes}
+					options={tribeOptions}
 				/>
-			</Field>
-			<SwitchRow label="Show my age" bind:checked={form.showAge} />
+				<SwitchRow
+					label={t("settings.profile.fields.showTribes")}
+					bind:checked={form.showTribes}
+				/>
+			</FieldPair>
 			<SelectField
-				label="Position"
-				bind:value={form.sexualPosition}
-				options={positionOptions}
-			/>
-			<SwitchRow
-				label="Show my position"
-				bind:checked={form.showPosition}
-			/>
-			<NumberField
-				label="Height"
-				bind:value={form.height}
-				min={heightCmRange.min}
-				max={heightCmRange.max}
-				unit="cm"
-				placeholder="—"
-			/>
-			<NumberField
-				label="Weight"
-				bind:value={form.weightKg}
-				min={weightKgRange.min}
-				max={weightKgRange.max}
-				step={0.5}
-				unit="kg"
-				placeholder="—"
-			/>
-			<SelectField
-				label="Body type"
-				bind:value={form.bodyType}
-				options={bodyTypeOptions}
-			/>
-			<SelectField
-				label="Ethnicity"
+				label={t("settings.profile.fields.ethnicity")}
 				bind:value={form.ethnicity}
 				options={ethnicityOptions}
 			/>
 			<SelectField
-				label="Relationship status"
+				label={t("settings.profile.fields.relationshipStatus")}
 				bind:value={form.relationshipStatus}
 				options={relationshipOptions}
 			/>
-		</section>
+		</ProfileFormSection>
 
-		<section class="flex flex-col gap-3">
-			<h2>Preferences</h2>
-			<SwitchRow label="Show my tribes" bind:checked={form.showTribes} />
+		<ProfileFormSection title={t("common.profileSections.expectations")}>
 			<MultiSelectField
-				label="My tribes"
-				bind:values={form.grindrTribes}
-				options={tribeOptions}
-			/>
-			<MultiSelectField
-				label="Tribes I'm into"
-				bind:values={form.tribesImInto}
-				options={tribeOptions}
-			/>
-			<MultiSelectField
-				label="Looking for"
+				label={t("settings.profile.fields.lookingFor")}
 				bind:values={form.lookingFor}
 				options={lookingForOptions}
 			/>
 			<MultiSelectField
-				label="Meet at"
+				label={t("settings.profile.fields.meetAt")}
 				bind:values={form.meetAt}
 				options={meetAtOptions}
 			/>
 			<SelectField
-				label="Accept NSFW pics"
+				label={t("settings.profile.fields.acceptNsfwPics")}
 				bind:value={form.nsfw}
 				options={nsfwOptions}
 			/>
-		</section>
+			<MultiSelectField
+				label={t("settings.profile.fields.tribesImInto")}
+				bind:values={form.tribesImInto}
+				options={tribeOptions}
+			/>
+		</ProfileFormSection>
 
-		<section class="flex flex-col gap-3">
-			<h2>Health</h2>
+		<ProfileFormSection title={t("common.profileSections.health")}>
 			<SelectField
-				label="HIV status"
+				label={t("settings.profile.fields.hivStatus")}
 				bind:value={form.hivStatus}
 				options={hivOptions}
 			/>
-			<DateField label="Last tested" bind:value={form.lastTestedDate} />
+			<DateField
+				label={t("settings.profile.fields.lastTested")}
+				bind:value={form.lastTestedDate}
+			/>
 			<MultiSelectField
-				label="Sexual health practices"
+				label={t("settings.profile.fields.sexualHealthPractices")}
 				bind:values={form.sexualHealth}
 				options={healthOptions}
 			/>
 			<MultiSelectField
-				label="Vaccines"
+				label={t("settings.profile.fields.vaccines")}
 				bind:values={form.vaccineIds}
 				options={vaccineOptions}
 			/>
-		</section>
+		</ProfileFormSection>
 
-		<section class="flex flex-col gap-3">
-			<h2>Social</h2>
+		<ProfileFormSection title={t("common.profileSections.socials")}>
 			<SocialField
 				label="Instagram"
 				bind:value={form.instagram}
@@ -375,34 +406,15 @@
 				bind:value={form.facebook}
 				icon={FacebookLogoIcon}
 			/>
-		</section>
+		</ProfileFormSection>
 	</fieldset>
 
 	{#if dirty}
-		<div
-			class="sticky bottom-(--content-pb) z-10 -mx-4 px-4 py-3"
-			transition:fly={{ y: 80, duration: 300, easing: expoOut }}
-		>
-			<Button
-				type="submit"
-				size="lg"
-				class="h-12 w-full text-base"
-				disabled={saving || aboutMeOverLimit}
-				onclick={() => save()}
-			>
-				{#if saving}
-					<Spinner class="size-5" />
-				{/if}
-				Save changes
-			</Button>
-		</div>
+		<SaveChangesBar
+			type="submit"
+			{saving}
+			disabled={aboutMeOverLimit}
+			onclick={() => void save()}
+		/>
 	{/if}
 </form>
-
-<style lang="postcss">
-	@reference "$layout";
-
-	h2 {
-		@apply truncate ps-1 text-xl font-semibold tracking-tight;
-	}
-</style>

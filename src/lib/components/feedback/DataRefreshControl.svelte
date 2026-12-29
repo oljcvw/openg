@@ -1,100 +1,101 @@
 <script lang="ts">
+	import { untrack } from "svelte";
 	import { cubicOut, expoOut } from "svelte/easing";
-	import { Tween } from "svelte/motion";
-	import { scale, type TransitionConfig } from "svelte/transition";
-	import type { ClassValue } from "svelte/elements";
+	import { prefersReducedMotion, Tween } from "svelte/motion";
+	import type { TransitionConfig } from "svelte/transition";
 
-	import { Button } from "$lib/components/ui/button";
-	import { cn } from "$lib/util/utils";
+	import { Button } from "#lib/components/ui/button/index.ts";
+	import { t } from "#lib/i18n/index.ts";
+	import { scale } from "#lib/util/reduced-motion.ts";
+	import AnnouncedRefresh from "./refresh/AnnouncedRefresh.svelte";
 	import { attachPullInputs } from "./refresh/attach-inputs";
+	import { contentSlide, PacingTween } from "./refresh/content-slide";
 	import {
-		MAX_SLINGSHOT_TENSION,
-		slingshotTension,
+		DISC_REST,
+		DISC_START,
+		DISC_WINDOW,
+		discDragTop,
 	} from "./refresh/disc-math";
 	import { fixedHeaderOffset } from "./refresh/fixed-header-offset.svelte";
 	import { PullModel } from "./refresh/pull-model.svelte";
+	import {
+		gestureFace,
+		type IndicatorFace,
+		pullStyleHere,
+	} from "./refresh/pull-style";
 	import RefreshDisc from "./refresh/RefreshDisc.svelte";
+	import RefreshTicks from "./refresh/RefreshTicks.svelte";
+	import { RestRow } from "./refresh/rest-height.svelte";
 	import { RestingButtonModel } from "./refresh/resting-button.svelte";
 	import { AT_BOUNDARY_PX } from "./refresh/scroll-chain";
 	import { scrollGeometry } from "./refresh/scroll-geometry";
 
 	let {
 		updating,
+		failed,
 		position,
 		container,
 		hintOffset = 0,
-		containerClass,
+		anchorOffset = 0,
 		onrefresh,
+		oninsetchange,
 	}: {
-		updating?: boolean;
+		updating: boolean;
+		failed: boolean;
 		position: "top" | "bottom";
 		container?: HTMLElement | null;
 		hintOffset?: number;
-		containerClass?: ClassValue;
+		anchorOffset?: number;
 		onrefresh?: () => void;
+		oninsetchange?: () => void;
 	} = $props();
 
-	const BUTTON_HEIGHT_PX = 32;
-	const REST_GAP_PX = 12;
-	const REST_HEIGHT_PX = BUTTON_HEIGHT_PX + REST_GAP_PX * 2;
-	const ARM_PX = 18;
+	const { source: PULL_SOURCE, armPx: ARM_PX } = pullStyleHere();
 	const BOUNDARY_SETTLE_MS = 50;
 	const MOUSE_PROBE_MS = BOUNDARY_SETTLE_MS + 70;
+	const REVEAL_MS = 250;
 	const REVEAL_TRANSITION: TransitionConfig = {
-		duration: 250,
+		duration: REVEAL_MS,
 		easing: expoOut,
 	};
 
-	const mounted = $derived(!!container);
 	let distance = $state(Infinity);
 	const headerOffset = fixedHeaderOffset({
 		container: () => container,
 		enabled: () => position === "top",
 	});
 
+	const restRow = new RestRow();
+
 	const restingButton = new RestingButtonModel({ probeMs: MOUSE_PROBE_MS });
+	restRow.follow(() => restingButton.offered || restingButton.shown);
 
 	const reveal = new Tween(0, REVEAL_TRANSITION);
+	const buttonSpace = new PacingTween(0, REVEAL_TRANSITION);
 	const model = new PullModel();
 	model.space = ARM_PX;
 
-	const busy = $derived((updating ?? false) || model.phase === "refreshing");
+	const busy = $derived(updating || model.phase === "refreshing");
 
-	$effect(() => {
-		model.setUpdating(updating ?? false);
-	});
+	$effect(() => model.setUpdating(updating));
 	model.onTrigger = () => onrefresh?.();
-	model.getBaseline = () => (restingButton.shown ? REST_HEIGHT_PX : 0);
+	model.getBaseline = () =>
+		restingButton.shown && model.source !== "touch" ? restRow.height : 0;
 
-	type IndicatorType = "disc" | "hint" | "button";
-	const activeFace = $derived.by((): IndicatorType | null => {
-		if (busy) return "disc";
-		if (model.gestureActive)
-			return model.source === "touch" ? "disc" : "hint";
+	const activeFace = $derived.by((): IndicatorFace | null => {
+		if (busy) return gestureFace(PULL_SOURCE);
+		if (model.gestureActive) return gestureFace(model.source);
 		if (restingButton.shown) return "button";
 		return null;
 	});
-	let lingerFace: IndicatorType | null = $state(null);
+	let lingerFace: IndicatorFace | null = $state(null);
 	$effect(() => {
 		if (activeFace) lingerFace = activeFace;
 	});
 
-	const DISC_SIZE = 40;
-	const DISC_SHADOW = 8;
-	const DISC_START = -(DISC_SIZE + DISC_SHADOW);
-	const DISC_REST = 10;
-	const DISC_TRAVEL = DISC_REST - DISC_START;
-	const DISC_WINDOW = DISC_REST + DISC_TRAVEL + DISC_SIZE + DISC_SHADOW;
 	const discTop = new Tween(DISC_START, { duration: 250, easing: cubicOut });
-	let discOutro = $state(false);
-
-	function discDragTop(displayPx: number): number {
-		const drag = Math.min(1, displayPx / ARM_PX);
-		const tension = slingshotTension(displayPx / ARM_PX);
-		return (
-			DISC_START + DISC_TRAVEL * (drag + tension / MAX_SLINGSHOT_TENSION)
-		);
-	}
+	const settleMotion = () =>
+		prefersReducedMotion.current ? { duration: 0 } : undefined;
 
 	const discShown = $derived.by(() => {
 		if (activeFace) return activeFace === "disc";
@@ -112,55 +113,55 @@
 			reveal.current > 0
 		);
 	});
-	const hintMayOverflowBand = $derived(hintShown);
 	const buttonShown = $derived.by(() => {
 		if (activeFace) return activeFace === "button";
-		return lingerFace === "button" && reveal.current > 0;
+		return lingerFace === "button" && buttonSpace.current > 0;
 	});
+	const bandHeight = $derived(
+		hintShown ? reveal.current : buttonSpace.current,
+	);
 
-	const discSpinning = $derived(
+	const spinning = $derived(
 		busy || (!model.gestureActive && model.settledOutcome === "triggered"),
+	);
+	const touchProgress = $derived(
+		model.gestureActive && model.source === "touch"
+			? model.displayPx / ARM_PX
+			: undefined,
 	);
 	let lastDragProgress = $state(0);
 	$effect(() => {
-		if (model.gestureActive && model.source === "touch")
-			lastDragProgress = model.displayPx / ARM_PX;
+		if (touchProgress !== undefined) lastDragProgress = touchProgress;
 	});
 	$effect(() => {
 		if (busy && model.settledFrom !== "touch") lastDragProgress = 0;
 	});
-	const discProgress = $derived(
-		model.gestureActive && model.source === "touch"
-			? model.displayPx / ARM_PX
-			: lastDragProgress,
-	);
+	const discProgress = $derived(touchProgress ?? lastDragProgress);
 
 	$effect(() => {
-		if (model.gestureActive && model.source === "touch") {
-			void discTop.set(discDragTop(model.displayPx), { duration: 0 });
+		if (touchProgress !== undefined) {
+			void discTop.set(discDragTop(touchProgress), { duration: 0 });
 		} else if (busy) {
-			void discTop.set(DISC_REST);
+			void discTop.set(DISC_REST, settleMotion());
 		} else if (discShown) {
-			void discTop.set(DISC_START);
+			void discTop.set(DISC_START, settleMotion());
 		}
 	});
 
-	const discVisible = $derived(discShown || discOutro);
-	const overlayHeight = $derived(discVisible ? DISC_WINDOW : reveal.current);
-	const opacity = $derived.by(() => {
-		if (discVisible) {
-			return 1;
-		} else if (hintShown) {
+	const bandOpacity = $derived.by(() => {
+		if (hintShown)
 			return Math.min(
 				1,
 				Math.max(0, (reveal.current / ARM_PX) * 1.2 - 0.2),
 			);
-		} else {
-			return Math.min(
-				1,
-				Math.max(0, (reveal.current / REST_HEIGHT_PX) * 1.6 - 0.2),
-			);
-		}
+		return Math.min(
+			1,
+			Math.max(0, (buttonSpace.current / restRow.height) * 1.6 - 0.2),
+		);
+	});
+	const anchorEdge = $derived({
+		"top-0": position === "top",
+		"bottom-0": position === "bottom",
 	});
 	const geometry = scrollGeometry({
 		container: () => container,
@@ -176,12 +177,79 @@
 		if (model.gestureActive && model.source === "overscroll") {
 			void reveal.set(model.displayPx, { duration: 0 });
 		} else if (!model.gestureActive) {
-			void reveal.set(busy || restingButton.shown ? REST_HEIGHT_PX : 0);
+			void reveal.set(0, settleMotion());
 		}
 	});
 
+	$effect(() => {
+		void buttonSpace.set(
+			restingButton.shown ? restRow.height : 0,
+			settleMotion(),
+		);
+	});
+
+	const closingRoomClampsScroll = $derived(position === "bottom");
+	const roomOpen = $derived(
+		closingRoomClampsScroll ? restingButton.offered : restingButton.shown,
+	);
+	const contentInset = $derived(roomOpen ? restRow.height : 0);
+	const contentInsetProperty = $derived(
+		position === "top" ? "--refresh-inset-top" : "--refresh-inset-bottom",
+	);
+
+	const slide = contentSlide({
+		duration: REVEAL_MS,
+		easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+		pacedBy: buttonSpace,
+	});
+	$effect(() => {
+		void buttonSpace.current;
+		slide.follow();
+	});
+
+	type InsetChange = { target: HTMLElement; property: string; inset: number };
+
+	function applyContentInset({ target, property, inset }: InsetChange) {
+		const restingAtFloor =
+			position === "bottom" && boundaryDistance() === 0;
+		target.style.setProperty(property, `${inset}px`);
+		if (restingAtFloor) geometry.scrollToRest();
+		oninsetchange?.();
+	}
+
+	function slideContentInset({ target, property, inset }: InsetChange) {
+		const change = () => applyContentInset({ target, property, inset });
+		const written =
+			parseFloat(target.style.getPropertyValue(property)) || 0;
+		const slideWouldStretchScrollRange =
+			position === "top" && inset < written;
+		if (slideWouldStretchScrollRange)
+			slide.ahead({ scroller: target, byPx: inset - written, change });
+		else slide.across({ scroller: target, edge: position, change });
+	}
+
+	$effect(() => {
+		const target = container;
+		const property = contentInsetProperty;
+		if (!target) return;
+		let attached = false;
+		$effect(() => {
+			const change = { target, property, inset: contentInset };
+			untrack(() =>
+				attached
+					? slideContentInset(change)
+					: applyContentInset(change),
+			);
+			attached = true;
+		});
+		return () => {
+			slide.cancel();
+			target.style.removeProperty(property);
+		};
+	});
+
 	const shouldRevealRestingButton = () =>
-		restingButton.pointerOnly &&
+		restingButton.offered &&
 		!restingButton.shown &&
 		!busy &&
 		!model.gestureActive &&
@@ -193,6 +261,9 @@
 		distance >= AT_BOUNDARY_PX;
 	$effect(() => {
 		if (shouldRevealRestingButton()) restingButton.shown = true;
+	});
+	$effect(() => {
+		if (!restingButton.offered) restingButton.shown = false;
 	});
 
 	$effect(() => () => restingButton.destroy());
@@ -225,87 +296,114 @@
 	});
 </script>
 
-{#if mounted}
+{#if container}
 	<div
 		data-refresh-phase={model.phase}
 		data-refresh-source={model.source}
-		class={cn(
-			"pointer-events-none z-10",
-			{ "overflow-clip": !hintMayOverflowBand },
-			"absolute inset-x-0",
+		class={[
+			"pointer-events-none absolute inset-x-0 z-10",
 			{
 				"top-(--drc-anchor)": position === "top",
 				"bottom-(--drc-anchor)": position === "bottom",
 			},
-			containerClass,
-		)}
-		style:--drc-anchor="{headerOffset.px}px"
-		style:height="{overlayHeight}px"
-		style:opacity
+		]}
+		style:--drc-anchor="{headerOffset.px + anchorOffset}px"
 	>
-		{#if discShown}
+		<div
+			data-slot="refresh-band"
+			class={[
+				"absolute inset-x-0",
+				anchorEdge,
+				{ "overflow-clip": !hintShown },
+			]}
+			style:height="{bandHeight}px"
+			style:opacity={bandOpacity}
+		>
+			{#if hintShown}
+				<span
+					class={[
+						"absolute left-1/2 text-xs whitespace-nowrap text-muted-foreground",
+						{
+							"bottom-1": position === "top",
+							"top-1": position === "bottom",
+						},
+					]}
+					style:translate="-50% {position === 'top'
+						? hintOffset
+						: -hintOffset}px"
+				>
+					{#if model.phase === "armed"}
+						{t("shell.dataRefreshControl.releaseHint")}
+					{:else}
+						{t("shell.dataRefreshControl.pullHint")}
+					{/if}
+				</span>
+			{:else if buttonShown || restingButton.shown}
+				<div
+					class={[
+						"absolute left-1/2 -translate-x-1/2",
+						{
+							"bottom-3": position === "top",
+							"top-3": position === "bottom",
+						},
+					]}
+					style:opacity={buttonShown ? null : 0}
+				>
+					{@render button()}
+				</div>
+			{/if}
+		</div>
+		{#if activeFace === "ticks"}
 			<div
 				class={[
-					"absolute left-1/2",
-					{
-						"top-0": position === "top",
-						"bottom-0": position === "bottom",
-					},
+					"absolute inset-x-0 grid place-items-center",
+					anchorEdge,
 				]}
-				style:translate="-50% {position === 'top'
-					? discTop.current
-					: -discTop.current}px"
+				style:height="{ARM_PX}px"
 				out:scale={{ duration: 150, easing: cubicOut }}
-				onoutrostart={() => (discOutro = true)}
-				onoutroend={() => {
-					discOutro = false;
-					void discTop.set(DISC_START, { duration: 0 });
-				}}
 			>
-				<RefreshDisc progress={discProgress} spinning={discSpinning} />
-			</div>
-		{:else if hintShown}
-			<span
-				class={[
-					"absolute left-1/2 text-xs whitespace-nowrap text-muted-foreground",
-					{
-						"bottom-1": position === "top",
-						"top-1": position === "bottom",
-					},
-				]}
-				style:translate="-50% {position === 'top'
-					? hintOffset
-					: -hintOffset}px"
-			>
-				{#if model.phase === "armed"}
-					Release to refresh
-				{:else}
-					Pull to refresh
-				{/if}
-			</span>
-		{:else if buttonShown}
-			<div
-				class={[
-					"absolute left-1/2 -translate-x-1/2",
-					{
-						"bottom-3": position === "top",
-						"top-3": position === "bottom",
-					},
-				]}
-			>
-				{@render button()}
+				<RefreshTicks
+					progress={model.source === "band"
+						? model.displayPx / ARM_PX
+						: 1}
+					{spinning}
+				/>
 			</div>
 		{/if}
+		<div
+			data-slot="refresh-disc-window"
+			class={["absolute inset-x-0 overflow-clip", anchorEdge]}
+			style:height="{DISC_WINDOW}px"
+		>
+			{#if discShown}
+				<div
+					class={["absolute left-1/2", anchorEdge]}
+					style:translate="-50% {position === 'top'
+						? discTop.current
+						: -discTop.current}px"
+					out:scale={{ duration: 150, easing: cubicOut }}
+					onoutroend={() =>
+						void discTop.set(DISC_START, { duration: 0 })}
+				>
+					<RefreshDisc progress={discProgress} {spinning} />
+				</div>
+			{/if}
+		</div>
+		<AnnouncedRefresh {busy} {updating} {failed} list={container} />
 	</div>
 {/if}
 
 {#snippet button()}
+	{@const pointerEvents = buttonShown ? "auto" : "none"}
 	<Button
 		size="sm"
-		class="pointer-events-auto h-(--height) w-25 backdrop-filter-(--bd-chip)"
-		style="--height: {BUTTON_HEIGHT_PX}px;"
+		class="min-w-25"
+		style="pointer-events: {pointerEvents};"
+		tabindex={buttonShown ? undefined : -1}
+		aria-disabled={busy || undefined}
+		aria-busy={busy || undefined}
 		onclick={() => model.clickTrigger()}
 	>
-		Refresh
+		{t("shell.dataRefreshControl.refreshButton")}
 	</Button>
 {/snippet}

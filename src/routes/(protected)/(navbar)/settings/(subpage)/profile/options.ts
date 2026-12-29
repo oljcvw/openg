@@ -1,4 +1,9 @@
 import {
+	sexualPositionIcons,
+	sexualPositionOrder,
+} from "#lib/components/profile/sexual-position-icons.ts";
+import { type Gender, primaryGenderRank } from "#lib/model/users/genders.ts";
+import {
 	acceptNSFWPics,
 	bodyTypes,
 	ethnicities,
@@ -10,29 +15,57 @@ import {
 	sexualPositions,
 	tribes,
 	vaccines as vaccineLabels,
-} from "$lib/model/users/profiles";
-import { optionsFromMap } from "$lib/util/options";
-import type { Gender } from "$lib/model/users/genders";
-import type { Pronoun } from "$lib/model/users/pronouns";
-import type { ProfileTagsResponse } from "$lib/model/users/tags";
+} from "#lib/model/users/profiles.ts";
+import {
+	type ProfileTagsResponse,
+	tagTextByKey,
+} from "#lib/model/users/tags.ts";
+import { optionsFromMap } from "#lib/util/options.ts";
+import { cmToInches, formatFeetInches, kgToPounds } from "#lib/util/units.ts";
+import type { Pronoun } from "#lib/model/users/pronouns.ts";
 
 export const fieldLimits = { displayName: 25, aboutMe: 255 } as const;
 
 export const maxProfileTags = 10;
 export const maxProfileGenders = 3;
 export const maxProfilePronouns = 3;
-
-export const primaryGenderOrder = [1, 4, 5, 2, 6, 7, 3];
+export const maxProfilePhotos = 6;
 
 export const heightCmRange = { min: 120, max: 250 } as const;
+export const heightInchRange = {
+	min: cmToInches(heightCmRange.min),
+	max: cmToInches(heightCmRange.max),
+} as const;
 export const weightKgRange = { min: 30, max: 250 } as const;
+export const weightPoundRange = {
+	min: kgToPounds(weightKgRange.min),
+	max: kgToPounds(weightKgRange.max),
+} as const;
 export const ageRange = { min: 18, max: 99 } as const;
 
 export const ethnicityOptions = optionsFromMap(ethnicities);
 export const relationshipOptions = optionsFromMap(relationshipStatuses);
+export const heightInchOptions = Array.from(
+	{ length: heightInchRange.max - heightInchRange.min + 1 },
+	(_, index) => {
+		const inches = heightInchRange.min + index;
+		return {
+			value: inches,
+			get label() {
+				return formatFeetInches(inches);
+			},
+		};
+	},
+);
 export const bodyTypeOptions = optionsFromMap(bodyTypes);
 export const hivOptions = optionsFromMap(hivStatuses);
-export const positionOptions = optionsFromMap(sexualPositions);
+export const positionOptions = sexualPositionOrder.map((position) => ({
+	value: position,
+	get label() {
+		return sexualPositions[position];
+	},
+	icon: sexualPositionIcons[position],
+}));
 export const nsfwOptions = optionsFromMap(acceptNSFWPics);
 export const lookingForOptions = optionsFromMap(lookingForLabels);
 export const tribeOptions = optionsFromMap(tribes);
@@ -42,16 +75,13 @@ export const healthOptions = optionsFromMap(healthPractices);
 
 export function buildGenderOptions(genders: Gender[]) {
 	const byId = new Map(genders.map((gender) => [gender.genderId, gender]));
-	const primaryRank = (id: number) => {
-		const index = primaryGenderOrder.indexOf(id);
-		return index === -1 ? Infinity : index;
-	};
 	return {
 		options: genders
 			.filter((gender) => (gender.displayGroup ?? 0) > 0)
 			.sort(
 				(a, b) =>
-					primaryRank(a.genderId) - primaryRank(b.genderId) ||
+					primaryGenderRank(a.genderId) -
+						primaryGenderRank(b.genderId) ||
 					(a.sortProfile ?? Infinity) - (b.sortProfile ?? Infinity) ||
 					a.genderId - b.genderId,
 			)
@@ -78,17 +108,17 @@ export function buildPronounOptions(pronouns: Pronoun[]) {
 	};
 }
 
-export function buildTagOptions(tags: ProfileTagsResponse) {
-	const textByKey = new Map<string, string>();
-	for (const language of tags) {
-		for (const category of language.categoryCollection) {
-			for (const tag of category.tags) {
-				if (!textByKey.has(tag.key)) textByKey.set(tag.key, tag.text);
-			}
-		}
-	}
+export function buildTagOptions({
+	tags,
+	isOffered,
+}: {
+	tags: ProfileTagsResponse;
+	isOffered: (key: string) => boolean;
+}) {
+	const textByKey = tagTextByKey(tags);
 	return {
 		options: [...textByKey]
+			.filter(([key]) => isOffered(key))
 			.map(([key, text]) => ({ value: key, label: text }))
 			.sort((a, b) => a.label.localeCompare(b.label)),
 		resolveLabel: (key: string) => textByKey.get(key),

@@ -1,20 +1,15 @@
 <script lang="ts">
-	import SmileySadIcon from "phosphor-svelte/lib/SmileySadIcon";
+	import LocationGate from "#lib/components/location-chooser/LocationGate.svelte";
+	import PageTitle from "#lib/components/shared/PageTitle.svelte";
+	import { t } from "#lib/i18n/index.ts";
+	import RightNowFeedScreen from "./RightNowFeedScreen.svelte";
 
-	import * as Alert from "$lib/components/ui/alert";
-	import Link from "$lib/components/ui/link/Link.svelte";
+	let { data }: import("./$types").PageProps = $props();
 </script>
 
-<div class="flex flex-1 px-8">
-	<Alert.Root class="m-auto w-full max-w-sm">
-		<SmileySadIcon size="2em" color="#ffba20" weight="fill" />
-		<Alert.Title>Unimplemented</Alert.Title>
-		<Alert.Description>
-			"Right now" tab is not implemented yet, tracking in <Link
-				href="https://git.opengrind.org/open-grind/open-grind/issues/43"
-			>
-				#43
-			</Link>.
-		</Alert.Description>
-	</Alert.Root>
-</div>
+<PageTitle page={t("shell.navBar.tabs.rightNow")} />
+<LocationGate heading={t("shell.navBar.tabs.rightNow")}>
+	{#snippet children({ geohash })}
+		<RightNowFeedScreen ourProfileId={data.ourProfileId} {geohash} />
+	{/snippet}
+</LocationGate>

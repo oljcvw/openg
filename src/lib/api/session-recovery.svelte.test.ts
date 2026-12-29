@@ -1,35 +1,36 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { requestBlockedAlertState } from "$lib/api/request-blocked-state.svelte";
-import { sessionErrorState } from "$lib/api/session-error-state.svelte";
+import { requestBlockedAlertState } from "#lib/api/request-blocked-state.svelte.ts";
+import { sessionErrorState } from "#lib/api/session-error-state.svelte.ts";
 import {
 	type SessionErrorReport,
 	sessionRecovery,
-} from "$lib/api/session-recovery.svelte";
+} from "#lib/api/session-recovery.svelte.ts";
+import { PSEUDO_MESSAGE } from "#lib/i18n/fixtures/pseudo-message.ts";
+import { setLocale, SOURCE_LOCALE } from "#lib/i18n/index.ts";
+import { setVisibility } from "#lib/test/visibility.ts";
 
-const { callMethodMock, toastErrorMock, toastDismissMock } = vi.hoisted(() => ({
-	callMethodMock: vi.fn(),
-	toastErrorMock: vi.fn(),
-	toastDismissMock: vi.fn(),
-}));
+const { callMethodMock, toastErrorMock, toastDismissMock, activeToastsMock } =
+	vi.hoisted(() => ({
+		callMethodMock: vi.fn(),
+		toastErrorMock: vi.fn(),
+		toastDismissMock: vi.fn(),
+		activeToastsMock: vi.fn(),
+	}));
 
-vi.mock("$lib/api/methods", async (importOriginal) => ({
-	...(await importOriginal<typeof import("$lib/api/methods")>()),
+vi.mock("#lib/api/methods.ts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("#lib/api/methods.ts")>()),
 	callMethod: callMethodMock,
 }));
 vi.mock("svelte-sonner", () => ({
-	toast: { error: toastErrorMock, dismiss: toastDismissMock },
+	toast: {
+		error: toastErrorMock,
+		dismiss: toastDismissMock,
+		getActiveToasts: activeToastsMock,
+	},
 }));
-
-function setVisibility(state: "visible" | "hidden") {
-	Object.defineProperty(document, "visibilityState", {
-		value: state,
-		configurable: true,
-	});
-	document.dispatchEvent(new Event("visibilitychange"));
-}
 
 function report(overrides: Partial<SessionErrorReport> = {}) {
 	sessionRecovery.report({
@@ -48,13 +49,18 @@ describe("sessionRecovery", () => {
 	beforeEach(() => {
 		callMethodMock
 			.mockReset()
-			.mockResolvedValue({ signedIn: true, expiresAt: 0, stale: true });
+			.mockResolvedValue({ profileId: 1, expiresAt: 0, stale: true });
 		toastErrorMock.mockReset();
 		toastDismissMock.mockReset();
+		activeToastsMock.mockReset().mockReturnValue([]);
 		requestBlockedAlertState.open = false;
 		requestBlockedAlertState.kind = "cloudflare";
 		sessionRecovery.recover();
 		setVisibility("visible");
+	});
+
+	afterEach(async () => {
+		await setLocale({ locale: SOURCE_LOCALE });
 	});
 
 	it("raises a refusal from Grindr as a blocking dialog", async () => {
@@ -83,6 +89,44 @@ describe("sessionRecovery", () => {
 
 		expect(sessionErrorState.open).toBe(false);
 		expect(toastErrorMock).toHaveBeenCalledOnce();
+	});
+
+	it("says it keeps retrying while Grindr is out of reach", async () => {
+		report({ kind: "Http" });
+		await settle();
+
+		expect(toastErrorMock).toHaveBeenCalledExactlyOnceWith(
+			"Couldn’t refresh your session. Retrying…",
+			expect.anything(),
+		);
+	});
+
+	it("says it keeps retrying in the active locale", async () => {
+		await setLocale({ locale: "en-XA" });
+
+		report({ kind: "RateLimited" });
+		await settle();
+
+		expect(toastErrorMock).toHaveBeenCalledExactlyOnceWith(
+			expect.stringMatching(PSEUDO_MESSAGE),
+			expect.anything(),
+		);
+	});
+
+	it("rewords the retry toast it shows after a locale switch", async () => {
+		report({ kind: "Http" });
+		await settle();
+		const [title, options] = toastErrorMock.mock.calls[0] ?? [];
+		activeToastsMock.mockReturnValue([{ ...options, title }]);
+
+		await setLocale({ locale: "en-XA" });
+
+		await vi.waitFor(() =>
+			expect(toastErrorMock).toHaveBeenLastCalledWith(
+				expect.stringMatching(PSEUDO_MESSAGE),
+				options,
+			),
+		);
 	});
 
 	it("routes an edge block to the request-blocked alert", async () => {
@@ -120,7 +164,7 @@ describe("sessionRecovery", () => {
 
 	it("drops a failure another caller already repaired", async () => {
 		callMethodMock.mockResolvedValue({
-			signedIn: true,
+			profileId: 1,
 			expiresAt: 9_999_999_999,
 			stale: false,
 		});
@@ -145,7 +189,7 @@ describe("sessionRecovery", () => {
 
 	it("never defers a permanent failure behind the staleness filter", () => {
 		callMethodMock.mockResolvedValue({
-			signedIn: true,
+			profileId: 1,
 			expiresAt: 9_999_999_999,
 			stale: false,
 		});

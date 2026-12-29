@@ -1,39 +1,49 @@
 <script lang="ts">
-	import { env } from "$env/dynamic/public";
-	import { UserIcon } from "phosphor-svelte";
+	import { PUBLIC_ENABLE_BLUR_EFFECTS } from "$app/env/public";
 
-	import MediaImage from "$lib/components/shared/MediaImage.svelte";
-	import { profileMediaUrl } from "$lib/util/media";
+	import { matureContentCovered } from "#lib/components/mature-content/mature-content.ts";
+	import MatureContentCover from "#lib/components/mature-content/MatureContentCover.svelte";
+	import UserSilhouette from "#lib/components/profile/UserSilhouette.svelte";
+	import MediaImage from "#lib/components/shared/MediaImage.svelte";
+	import { profileMediaUrl } from "#lib/util/media.ts";
 
 	let {
 		mediaHash,
+		own = false,
 		class: className = "size-80",
 		size = "md",
+		onload,
 	}: {
 		mediaHash: string | null;
+		own?: boolean;
 		class?: import("svelte/elements").ClassValue;
 		size?: "md" | "lg" | "xl";
+		onload?: (image: HTMLImageElement) => void;
 	} = $props();
+
+	const covered = $derived(!own && matureContentCovered());
 </script>
 
-<div class={[className]}>
+<div class={["relative", className]}>
 	{#if mediaHash}
 		<MediaImage
 			src={profileMediaUrl({ mediaHash, size: "thumb" })}
 			class="h-full w-full"
 			imgClass={[
 				"bg-neutral-600",
-				{ "blur-2xl": env.PUBLIC_ENABLE_BLUR_EFFECTS },
+				{ "blur-2xl": PUBLIC_ENABLE_BLUR_EFFECTS },
 			]}
 			tone="photo"
 			{size}
 			loading="lazy"
+			{onload}
 		/>
+		{#if covered}
+			<MatureContentCover compact />
+		{/if}
 	{:else}
 		<div class="flex size-full items-center justify-center bg-neutral-700">
-			<UserIcon
-				weight="fill"
-				color="var(--color-stone-400)"
+			<UserSilhouette
 				class={[
 					"m-auto",
 					{

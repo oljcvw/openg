@@ -1,13 +1,13 @@
-import { isTauri } from "@tauri-apps/api/core";
-import { platform } from "@tauri-apps/plugin-os";
-import { Spring } from "svelte/motion";
+import { prefersReducedMotion, Spring } from "svelte/motion";
 import type { Attachment } from "svelte/attachments";
 import type { HTMLAttributes } from "svelte/elements";
 
+import { playHaptic } from "#lib/haptics.ts";
+import { currentPlatform } from "#lib/platform/os.ts";
 import {
 	scrollGesture,
 	type ScrollGestureState,
-} from "$lib/platform/scroll-gesture";
+} from "#lib/platform/scroll-gesture.ts";
 
 const TRIGGER_DISTANCE_PX = 64;
 export const MAX_DRAG_PX = 92;
@@ -39,23 +39,35 @@ type SwipeHandlers = Pick<
 	| "onlostpointercapture"
 >;
 
-export type WheelInputMode = "rail" | "bridge";
+export type WheelInputMode = "rail" | "bridge" | "none";
 
 // macOS mirrors every scroll event's gesture phase from AppKit, so raw wheel
 // deltas gated on finger contact replace the native scroller — which also
 // stops the rail from latching vertical wheel gestures away from the
-// conversation's own overscroll. Everywhere else the rail stays.
+// conversation's own overscroll.
 export function wheelInputMode(): WheelInputMode {
-	return isTauri() && platform() === "macos" ? "bridge" : "rail";
+	switch (currentPlatform()) {
+		case "macos":
+			return "bridge";
+		case "android":
+		case "ios":
+			return "none";
+		case "linux":
+		case "windows":
+			return "rail";
+	}
 }
 
 export class SwipeToReply {
 	readonly #offset = new Spring(0, { stiffness: 0.4, damping: 0.75 });
 	armed = $state(false);
+	#armAnnounced = false;
 
 	readonly #dragSign: 1 | -1;
 	readonly #onReply: () => void;
+	readonly #onArm: () => void;
 	readonly #now: () => number;
+	readonly #reducedMotion: () => boolean;
 	#pointerId: number | null = null;
 	#startClientX = 0;
 	#startClientY = 0;
@@ -72,6 +84,7 @@ export class SwipeToReply {
 	#railGestureIsMouse = false;
 	#railSettling = false;
 	#railFallback: ReturnType<typeof setTimeout> | undefined;
+	#railFocusArrived = false;
 
 	readonly #wheelMode: WheelInputMode;
 	readonly #gesture: ScrollGestureState;
@@ -83,25 +96,46 @@ export class SwipeToReply {
 	constructor({
 		direction,
 		onReply,
+		onArm = () => playHaptic("threshold"),
 		now = () => performance.now(),
 		scrollEndSupported = typeof window !== "undefined" &&
 			"onscrollend" in window,
 		wheelMode = wheelInputMode(),
 		gesture = scrollGesture,
+		reducedMotion = () => prefersReducedMotion.current,
 	}: {
 		direction: "left" | "right";
 		onReply: () => void;
+		onArm?: () => void;
 		now?: () => number;
 		scrollEndSupported?: boolean;
 		wheelMode?: WheelInputMode;
 		gesture?: ScrollGestureState;
+		reducedMotion?: () => boolean;
 	}) {
 		this.#dragSign = direction === "right" ? 1 : -1;
 		this.#onReply = onReply;
+		this.#onArm = onArm;
 		this.#now = now;
 		this.#railHasScrollEnd = scrollEndSupported;
 		this.#wheelMode = wheelMode;
 		this.#gesture = gesture;
+		this.#reducedMotion = reducedMotion;
+	}
+
+	#setArmed(drag: number): void {
+		const armed = drag > TRIGGER_DISTANCE_PX;
+		if (drag === 0) this.#armAnnounced = false;
+		else if (armed && !this.#armAnnounced) {
+			this.#armAnnounced = true;
+			this.#onArm();
+		}
+		this.armed = armed;
+	}
+
+	#disarm(): void {
+		this.#armAnnounced = false;
+		this.armed = false;
 	}
 
 	readonly handlers: SwipeHandlers = {
@@ -110,8 +144,8 @@ export class SwipeToReply {
 		onpointerup: (event) => this.#onUp(event),
 		// A cancelled gesture is not a release: releasing fires the reply,
 		// cancelling must not.
-		onpointercancel: (event) => this.#reset(event),
-		onlostpointercapture: (event) => this.#reset(event),
+		onpointercancel: (event) => this.#resetPointer(event),
+		onlostpointercapture: (event) => this.#resetPointer(event),
 	};
 
 	// A trackpad drag rides the row's own scroller: a real scroll position
@@ -120,6 +154,7 @@ export class SwipeToReply {
 	// cancelled, so every wheel that vertical scrolling or pull-to-refresh
 	// may need passes through untouched.
 	readonly attachRail: Attachment<HTMLElement> = (node) => {
+		if (this.#wheelMode === "none") return;
 		if (this.#wheelMode === "bridge") return this.#attachBridge(node);
 		this.#rail = node;
 		this.#railRest = this.#dragSign === 1 ? MAX_DRAG_PX : 0;
@@ -127,8 +162,10 @@ export class SwipeToReply {
 		const onScroll = () => this.#onRailScroll();
 		const onScrollEnd = () => this.#onRailRelease();
 		const onWheel = (event: WheelEvent) => this.#onRailWheel(event);
+		const onFocusIn = () => this.#onRailFocusIn();
 		node.addEventListener("scroll", onScroll, { passive: true });
 		node.addEventListener("scrollend", onScrollEnd, { passive: true });
+		node.addEventListener("focusin", onFocusIn);
 		// non-passive so a mouse's sideways jump can be cancelled before it
 		// scrolls the rail; vertical-dominant wheels are never cancelled
 		node.addEventListener("wheel", onWheel, { passive: false });
@@ -136,19 +173,33 @@ export class SwipeToReply {
 			node.removeEventListener("scroll", onScroll);
 			node.removeEventListener("scrollend", onScrollEnd);
 			node.removeEventListener("wheel", onWheel);
+			node.removeEventListener("focusin", onFocusIn);
 			clearTimeout(this.#railFallback);
 			this.#rail = null;
 			this.#railDrag = 0;
 		};
 	};
 
+	#onRailFocusIn(): void {
+		if (this.#railDrag > 0 || this.#railReturning) return;
+		this.#railFocusArrived = true;
+		requestAnimationFrame(() => {
+			this.#railFocusArrived = false;
+		});
+	}
+
 	#onRailScroll(): void {
 		const rail = this.#rail;
 		if (!rail) return;
+		if (this.#railFocusArrived) {
+			this.#railFocusArrived = false;
+			rail.scrollLeft = this.#railRest;
+			return;
+		}
 		const drag = (rail.scrollLeft - this.#railRest) * -this.#dragSign;
 		this.#railDrag = Math.max(drag, 0);
 		if (!this.#railReturning && !this.#railSettling)
-			this.armed = this.#railDrag > TRIGGER_DISTANCE_PX;
+			this.#setArmed(this.#railDrag);
 		if (!this.#railHasScrollEnd) {
 			clearTimeout(this.#railFallback);
 			this.#railFallback = setTimeout(
@@ -170,6 +221,7 @@ export class SwipeToReply {
 				(horizontal && Math.abs(event.deltaX) >= RAIL_MOUSE_NOTCH_PX);
 		}
 		this.#railLastWheelAt = at;
+		this.#railFocusArrived = false;
 		// A released gesture's momentum keeps streaming wheels; letting them
 		// through would re-drag the row it just returned, over and over.
 		if (this.#railGestureIsMouse || this.#railSettling) {
@@ -190,7 +242,7 @@ export class SwipeToReply {
 			this.#railDrag > TRIGGER_DISTANCE_PX &&
 			this.#railWheelSteps >= RAIL_MIN_WHEEL_STEPS;
 		this.#railWheelSteps = 0;
-		this.armed = false;
+		this.#disarm();
 		if (this.#railDrag > 0) {
 			this.#railSettling = true;
 			this.#returnRail();
@@ -200,24 +252,22 @@ export class SwipeToReply {
 		if (commit) this.#onReply();
 	}
 
-	#returnRail(): void {
-		this.#railReturning = true;
-		this.#rail?.scrollTo({ left: this.#railRest, behavior: "smooth" });
+	#returnOffset(): void {
+		void this.#offset.set(0, { instant: this.#reducedMotion() });
 	}
 
-	// Nothing scrolls natively here, and nothing scrolls twice: each gesture
-	// locks to ONE axis at its first decisive travel. A reply-locked gesture
-	// has the monitor swallow the rest of the gesture at the source — no
-	// cancelled wheels, no compositor fights — and tracks the drag in
-	// AppKit's own scrollingDelta units — natural scroll speed, where DOM
-	// deltas run hotter — while a scroll-locked gesture never touches the
-	// row. Momentum and mice carry no finger phase and can never drag, and
-	// the release evaluates the instant the fingers leave. Every listener is
-	// passive and nothing is ever cancelled: WebKit hands wheels to
-	// non-passive regions synchronously and degrades a gesture that starts
-	// over or drifts into one, which froze the overscroll band mid-pull.
+	#returnRail(): void {
+		this.#railReturning = true;
+		this.#rail?.scrollTo({
+			left: this.#railRest,
+			behavior: this.#reducedMotion() ? "instant" : "smooth",
+		});
+	}
+
 	#attachBridge(node: HTMLElement): () => void {
 		const onWheel = (event: WheelEvent) => this.#onBridgeWheel(event);
+		// passive: WebKit degrades a gesture that starts over or drifts into a
+		// non-passive region, which froze the overscroll band mid-pull
 		node.addEventListener("wheel", onWheel, { passive: true });
 		const offRelease = this.#gesture.onRelease(() =>
 			this.#onBridgeRelease(),
@@ -266,7 +316,7 @@ export class SwipeToReply {
 		void this.#offset.set(this.#bridgeDrag * this.#dragSign, {
 			instant: true,
 		});
-		this.armed = this.#bridgeDrag > TRIGGER_DISTANCE_PX;
+		this.#setArmed(this.#bridgeDrag);
 	}
 
 	#onBridgeRelease(): void {
@@ -282,9 +332,9 @@ export class SwipeToReply {
 		this.#bridgeCross = 0;
 		this.#bridgeAxis = "undecided";
 		this.#bridgeDrag = 0;
-		this.armed = false;
+		this.#disarm();
 		this.#gesture.capture(false);
-		void this.#offset.set(0);
+		this.#returnOffset();
 	}
 
 	#onDown(event: PointerEvent): void {
@@ -308,7 +358,7 @@ export class SwipeToReply {
 
 		if (this.#axis === "undecided") {
 			if (Math.abs(deltaY) > AXIS_LOCK_SLOP_PX) {
-				this.#reset(event);
+				this.#resetPointer(event);
 				return;
 			}
 			if (Math.abs(deltaX) <= AXIS_LOCK_SLOP_PX) return;
@@ -325,26 +375,26 @@ export class SwipeToReply {
 			MAX_DRAG_PX,
 		);
 		void this.#offset.set(magnitude * this.#dragSign, { instant: true });
-		this.armed = magnitude > TRIGGER_DISTANCE_PX;
+		this.#setArmed(magnitude);
 	}
 
 	#onUp(event: PointerEvent): void {
 		if (event.pointerId !== this.#pointerId) return;
 		const shouldReply = this.armed;
-		this.#release();
+		this.resetTouch();
 		if (shouldReply) this.#onReply();
 	}
 
-	#reset(event: PointerEvent): void {
+	#resetPointer(event: PointerEvent): void {
 		if (event.pointerId !== this.#pointerId) return;
-		this.#release();
+		this.resetTouch();
 	}
 
-	#release(): void {
+	resetTouch(): void {
 		this.#pointerId = null;
 		this.#axis = "undecided";
-		this.armed = false;
-		void this.#offset.set(0);
+		this.#disarm();
+		this.#returnOffset();
 	}
 
 	get deltaX(): number {

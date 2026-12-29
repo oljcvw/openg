@@ -2,7 +2,8 @@
 	import SpinnerIcon from "phosphor-svelte/lib/SpinnerIcon";
 	import type { SVGAttributes } from "svelte/elements";
 
-	import { cn } from "$lib/util/utils.js";
+	import { t } from "#lib/i18n/index.ts";
+	import { cn } from "#lib/util/utils.ts";
 
 	let {
 		class: className,
@@ -11,7 +12,7 @@
 		name,
 		color,
 		stroke,
-		"aria-label": ariaLabel = "Loading",
+		"aria-label": ariaLabel,
 		...restProps
 	}: SVGAttributes<SVGSVGElement> = $props();
 </script>
@@ -21,7 +22,9 @@
 	name={name === null ? undefined : name}
 	color={color === null ? undefined : color}
 	stroke={stroke === null ? undefined : stroke}
-	aria-label={ariaLabel}
+	aria-label={ariaLabel === undefined
+		? t("common.spinner.a11y.loading")
+		: ariaLabel}
 	aria-hidden={false}
 	class={cn("size-4 animate-spin", className)}
 	{...restProps}

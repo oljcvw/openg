@@ -1,11 +1,12 @@
 <script lang="ts">
-	import { getPreferencesSnapshot } from "$lib/app-data/preferences.svelte";
-	import { Slider } from "$lib/components/ui/slider";
+	import { preferencesSnapshot } from "#lib/app-data/preferences.svelte.ts";
+	import { Slider } from "#lib/components/ui/slider/index.ts";
+	import { t } from "#lib/i18n/index.ts";
 	import { MAX_DISTANCE_STEPS, maxDistanceLabel } from "./distance-steps";
 
 	let { value = $bindable() }: { value: number } = $props();
 
-	const units = $derived(getPreferencesSnapshot().units);
+	const units = $derived(preferencesSnapshot().units);
 	const index = $derived(MAX_DISTANCE_STEPS.indexOf(value));
 </script>
 
@@ -14,7 +15,7 @@
 	min={0}
 	max={MAX_DISTANCE_STEPS.length - 1}
 	step={1}
-	thumbLabels={["Maximum distance"]}
+	thumbLabels={[t("browse.filters.distance.a11y.maximum")]}
 	thumbValueTexts={[maxDistanceLabel({ step: value, units })]}
 	bind:value={
 		() => index,

@@ -1,15 +1,30 @@
 import {
+	albumContentOrderRequestSchema,
+	albumNameRequestSchema,
 	albumShareRequestSchema,
 	albumUnshareRequestSchema,
-} from "$lib/model/messaging/albums";
-import { accountPreferencesUpdateSchema } from "$lib/model/settings/account";
-import type { InboxFilterRequest } from "$lib/api/messaging/conversations";
-import type { FavoriteNote } from "$lib/model/users/favorites";
-import { demoMeProfileId } from "./config";
+} from "#lib/model/messaging/albums.ts";
 import {
+	profileReportRequestSchema,
+	profileReportRequestV2Schema,
+	rightNowPostReportRequestSchema,
+} from "#lib/model/safety/reports.ts";
+import { accountPreferencesUpdateSchema } from "#lib/model/settings/account.ts";
+import type { InboxFilterRequest } from "#lib/api/messaging/conversations.ts";
+import type { FavoriteNote } from "#lib/model/users/favorites.ts";
+import {
+	demoAddToAlbum,
 	demoAlbumContent,
+	demoAlbumContentProcessing,
+	demoAlbumExists,
 	demoAlbumShares,
+	demoAlbumStorageLimits,
+	demoCreateAlbum,
+	demoDeleteAlbum,
+	demoDeleteAlbumContent,
 	demoMyAlbums,
+	demoRenameAlbum,
+	demoReorderAlbumContent,
 	demoShareAlbum,
 	demoUnshareAlbum,
 } from "./mock/albums";
@@ -18,12 +33,14 @@ import {
 	demoConversationMessages,
 	demoConversations,
 	demoDeleteConversation,
-	demoDrawerMedia,
+	demoEmptyInbox,
+	demoMessagesById,
 	demoSentMessage,
 	demoSetConversationMuted,
 	demoSetConversationPinned,
 	demoSingleMessage,
 } from "./mock/conversations";
+import { demoDeleteDrawerMedia, demoDrawerMedia } from "./mock/drawer";
 import {
 	demoDeleteFavoriteNote,
 	demoFavoriteNoteOf,
@@ -31,6 +48,8 @@ import {
 	demoSetFavorite,
 	demoSetFavoriteNote,
 } from "./mock/favorites";
+import { demoGaymojiManifest } from "./mock/gaymoji";
+import { demoGiphySearch, demoGiphyTrending } from "./mock/giphy";
 import {
 	buildFullProfile,
 	buildMaskedProfile,
@@ -38,7 +57,6 @@ import {
 	demoGetProfiles,
 	demoMyUploadedPhotos,
 	demoSearchProfiles,
-	num,
 } from "./mock/grid";
 import {
 	demoHiddenUsers,
@@ -49,37 +67,59 @@ import { demoReceivedTaps, demoViews } from "./mock/interest";
 import { profileSeed } from "./mock/profiles";
 import { demoGenders, demoPronouns, demoTags } from "./mock/reference";
 import {
+	demoProfileReport,
+	demoReportProfile,
+	demoReportRightNowPost,
+	demoRightNowPostReport,
+} from "./mock/reports";
+import { demoProfileRightNowPost, demoRightNowFeed } from "./mock/right-now";
+import { demoRightNowPostRoute } from "./mock/right-now-post";
+import {
 	demoAccountPreferences,
 	demoSetAccountPreferences,
 } from "./mock/settings";
-
-type DemoResponse = { status: number; body: unknown };
+import { type DemoResponse, num } from "./routing";
+import {
+	type DemoList,
+	type DemoProfilePatch,
+	sceneMasksProfile,
+	sceneProfile,
+	screenshotScene,
+} from "./screenshot-scene";
 
 function ok(body: unknown): DemoResponse {
 	return { status: 200, body };
 }
 
-export function demoCallMethod(method: string): unknown {
-	switch (method) {
-		case "auth_state":
-			return demoMeProfileId;
-		case "login":
-		case "login_with_google":
-		case "google_sign_in":
-		case "login_with_facebook":
-		case "refresh_token":
-			return { profileId: demoMeProfileId, restriction: null };
-		case "rotate_api_params":
-			return { "user-agent": "demo", "l-device-info": "demo" };
-		case "recaptcha_first_party_enabled":
-			return false;
-		case "session_health":
-			return { signedIn: true, expiresAt: null, stale: false };
-		case "storage_backend":
-			return "keyring";
-		default:
-			return null;
-	}
+function emptied(list: DemoList): boolean {
+	return __SCREENSHOTS__ && screenshotScene.emptyLists.includes(list);
+}
+
+function masked(profileId: number): boolean {
+	return __SCREENSHOTS__ && sceneMasksProfile(profileId);
+}
+
+function patchOf(profileId: number): DemoProfilePatch {
+	return __SCREENSHOTS__ ? sceneProfile(profileId) : {};
+}
+
+function demoExternalRoute({
+	path,
+	method,
+	params,
+}: {
+	path: string;
+	method: string;
+	params: URLSearchParams;
+}): DemoResponse {
+	if (method !== "GET") return { status: 405, body: null };
+	if (path === "api.giphy.com/v1/gifs/trending")
+		return ok(demoGiphyTrending(params));
+	if (path === "api.giphy.com/v1/gifs/search")
+		return ok(demoGiphySearch(params));
+	if (path === "cdns.grindr.com/grindr/chat/gaymoji")
+		return ok(demoGaymojiManifest());
+	return { status: 404, body: null };
 }
 
 export function demoRoute({
@@ -97,20 +137,43 @@ export function demoRoute({
 	const conversationId = segments[3] ?? "";
 	const messageId = segments[5] ?? "";
 
-	if (method === "GET" && rawPath === "/v4/cascade") {
-		return ok(demoCascadeV4(params));
+	if (!rawPath.startsWith("/")) {
+		return demoExternalRoute({ path: rawPath, method, params });
 	}
+	if (method === "GET" && rawPath === "/v4/cascade") {
+		const cascade = demoCascadeV4(params);
+		return ok(
+			emptied("grid")
+				? { ...cascade, items: [], nextPage: null }
+				: cascade,
+		);
+	}
+	if (
+		method === "GET" &&
+		(rawPath === "/v4/rightnow/feed" ||
+			rawPath === "/v5/rightnow/feed" ||
+			rawPath === "/v6/rightnow/feed")
+	) {
+		return ok(demoRightNowFeed(params));
+	}
+	if (method === "GET" && rawPath.startsWith("/v3/rightnow/profiles/")) {
+		return ok({ post: demoProfileRightNowPost(Number(segments.at(-1))) });
+	}
+	const rightNowPost = demoRightNowPostRoute({ method, rawPath, body });
+	if (rightNowPost !== null) return rightNowPost;
 	if (method === "GET" && rawPath === "/v7/search") {
-		return ok({ profiles: demoSearchProfiles(params) });
+		return ok({
+			profiles: emptied("grid") ? [] : demoSearchProfiles(params),
+		});
 	}
 	if (method === "GET" && rawPath.startsWith("/v7/profiles/")) {
 		const id = Number(segments.at(-1));
 		const seed = profileSeed(id);
 		return ok({
 			profiles: [
-				demoProfileHidden(id)
+				demoProfileHidden(id) || masked(id)
 					? buildMaskedProfile(seed)
-					: buildFullProfile(seed),
+					: { ...buildFullProfile(seed), ...patchOf(id) },
 			],
 		});
 	}
@@ -120,17 +183,20 @@ export function demoRoute({
 		return ok({ profiles: demoGetProfiles(ids) });
 	}
 	if (rawPath === "/v3.1/me/profile/images" && method === "GET") {
-		return ok(demoMyUploadedPhotos());
+		return ok(emptied("photos") ? { medias: [] } : demoMyUploadedPhotos());
 	}
 	if (rawPath === "/public/v2/genders") return ok(demoGenders);
 	if (rawPath === "/v1/pronouns") return ok(demoPronouns);
 	if (rawPath === "/v1/tags") return ok(demoTags);
 	if (rawPath === "/v2/taps/received")
-		return ok({ profiles: demoReceivedTaps() });
+		return ok({ profiles: emptied("taps") ? [] : demoReceivedTaps() });
 	if (rawPath === "/v2/taps/add") return ok({ isMutual: false });
-	if (rawPath === "/v7/views/list") return ok(demoViews());
+	if (rawPath === "/v7/views/list")
+		return ok(
+			emptied("views") ? { profiles: [], previews: [] } : demoViews(),
+		);
 	if (rawPath === "/v3.1/me/blocks")
-		return ok({ blocking: demoBlockedUsers() });
+		return ok({ blocking: emptied("blocks") ? [] : demoBlockedUsers() });
 	if (
 		(method === "POST" || method === "DELETE") &&
 		segments[0] === "v3" &&
@@ -204,6 +270,7 @@ export function demoRoute({
 		}
 	}
 	if (method === "POST" && rawPath === "/v4/inbox") {
+		if (emptied("inbox")) return ok(demoEmptyInbox);
 		return ok(
 			demoConversations({
 				page: num(params.get("page")) ?? 1,
@@ -232,8 +299,38 @@ export function demoRoute({
 	) {
 		return ok(demoSingleMessage({ conversationId, messageId }));
 	}
+	if (
+		method === "POST" &&
+		segments[0] === "v4" &&
+		segments[2] === "conversation" &&
+		segments[4] === "message-by-id"
+	) {
+		const { messageIds = [] } = body as { messageIds?: string[] };
+		return ok(demoMessagesById({ conversationId, messageIds }));
+	}
 	if (method === "GET" && rawPath === "/v1/albums") {
-		return ok(demoMyAlbums());
+		return ok(emptied("albums") ? { albums: [] } : demoMyAlbums());
+	}
+	if (method === "GET" && rawPath === "/v1/albums/storage") {
+		return ok(demoAlbumStorageLimits);
+	}
+	if (method === "POST" && rawPath === "/v2/albums") {
+		const created = demoCreateAlbum(albumNameRequestSchema.parse(body));
+		return created === null ? { status: 402, body: null } : ok(created);
+	}
+	if (
+		method === "GET" &&
+		segments[0] === "v1" &&
+		segments[1] === "albums" &&
+		segments[3] === "content" &&
+		segments[5] === "processing" &&
+		segments.length === 6
+	) {
+		const status = demoAlbumContentProcessing({
+			albumId: Number(segments[2]),
+			contentId: Number(segments[4]),
+		});
+		return status === null ? { status: 404, body: null } : ok(status);
 	}
 	if (
 		method === "POST" &&
@@ -272,8 +369,74 @@ export function demoRoute({
 		});
 		return ok({});
 	}
+	if (
+		method === "PUT" &&
+		segments[0] === "v2" &&
+		segments[1] === "albums" &&
+		segments.length === 3
+	) {
+		const { albumName } = albumNameRequestSchema.parse(body);
+		return ok(demoRenameAlbum({ albumId: Number(segments[2]), albumName }));
+	}
+	if (
+		method === "POST" &&
+		segments[0] === "v1" &&
+		segments[1] === "albums" &&
+		segments[3] === "content" &&
+		segments[4] === "chat" &&
+		segments[5] === "list-by-id"
+	) {
+		const ids = (body as { ids?: number[] } | null)?.ids ?? [];
+		const drawer = new Map(
+			demoDrawerMedia().map((item) => [item.id, item]),
+		);
+		const added = demoAddToAlbum({
+			albumId: Number(segments[2]),
+			kinds: ids.map((id) =>
+				drawer.get(id)?.contentType.startsWith("video/")
+					? "video"
+					: "photo",
+			),
+		});
+		return added ? ok(null) : { status: 402, body: null };
+	}
+	if (
+		method === "POST" &&
+		segments[0] === "v1" &&
+		segments[1] === "albums" &&
+		segments[3] === "content" &&
+		segments[4] === "order" &&
+		segments.length === 5
+	) {
+		const { contentIds } = albumContentOrderRequestSchema.parse(body);
+		demoReorderAlbumContent({ albumId: Number(segments[2]), contentIds });
+		return ok({});
+	}
+	if (
+		method === "DELETE" &&
+		segments[0] === "v1" &&
+		segments[1] === "albums" &&
+		segments[3] === "content" &&
+		segments.length === 5
+	) {
+		demoDeleteAlbumContent(Number(segments[4]));
+		return ok({});
+	}
+	if (
+		method === "DELETE" &&
+		segments[0] === "v1" &&
+		segments[1] === "albums" &&
+		segments.length === 3
+	) {
+		const albumId = Number(segments[2]);
+		if (!demoAlbumExists(albumId)) return { status: 403, body: null };
+		demoDeleteAlbum(albumId);
+		return ok({});
+	}
 	if (method === "GET" && segments[0] === "v2" && segments[1] === "albums") {
-		return ok(demoAlbumContent(Number(segments[2])));
+		const albumId = Number(segments[2]);
+		if (!demoAlbumExists(albumId)) return { status: 403, body: null };
+		return ok(demoAlbumContent(albumId));
 	}
 	if (method === "POST" && rawPath === "/v4/chat/message/send") {
 		return ok(demoSentMessage(body));
@@ -316,8 +479,12 @@ export function demoRoute({
 		demoDeleteConversation(conversationId);
 		return ok({});
 	}
-	if (method === "GET" && rawPath.startsWith("/v4/chat/media/drawer/")) {
-		return ok(demoDrawerMedia());
+	if (method === "GET" && rawPath.startsWith("/v4/chat/media/drawer")) {
+		return ok(emptied("drawer") ? [] : demoDrawerMedia());
+	}
+	if (method === "DELETE" && rawPath.startsWith("/v4/chat/media/drawer/")) {
+		demoDeleteDrawerMedia(Number(segments.at(-1)));
+		return ok({});
 	}
 	if (method === "GET" && rawPath === "/v3/places/search") {
 		return ok({ places: [] });
@@ -330,6 +497,62 @@ export function demoRoute({
 			return ok({});
 		}
 		return ok(demoAccountPreferences());
+	}
+	if (
+		segments.length === 3 &&
+		segments[1] === "flags" &&
+		(segments[0] === "v3.1" || segments[0] === "v4" || segments[0] === "v5")
+	) {
+		const profileId = Number(segments[2]);
+		if (method === "GET" && segments[0] !== "v5") {
+			const report = demoProfileReport(profileId);
+			return report === null ? { status: 404, body: null } : ok(report);
+		}
+		if (method === "POST") {
+			(segments[0] === "v5"
+				? profileReportRequestV2Schema
+				: profileReportRequestSchema
+			).parse(body);
+			demoReportProfile(profileId);
+			return ok({});
+		}
+	}
+	if (
+		segments.length === 4 &&
+		segments[0] === "v1" &&
+		segments[1] === "flags" &&
+		segments[2] === "right-now"
+	) {
+		const postId = Number(segments[3]);
+		if (method === "GET") {
+			const flagReport = demoRightNowPostReport(postId);
+			return flagReport === null
+				? { status: 404, body: null }
+				: ok({ flagReport });
+		}
+		if (method === "POST") {
+			rightNowPostReportRequestSchema.parse(body);
+			demoReportRightNowPost(postId);
+			return ok({});
+		}
+	}
+	if (method === "GET" && rawPath === "/v3/assignment") {
+		return ok({
+			assignments: [
+				{
+					key: "right-now-moderation",
+					value: "on",
+					payload: {},
+					type: "FEATURE_FLAG",
+				},
+				{
+					key: "right-now-map",
+					value: "on",
+					payload: {},
+					type: "FEATURE_FLAG",
+				},
+			],
+		});
 	}
 
 	return ok({});

@@ -1,18 +1,24 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+
+import { currentPlatform } from "#lib/platform/os.ts";
 
 export type ScrollGesturePhase = "idle" | "fingers" | "momentum";
 
-export type ScrollGestureEvent = { state?: string; dx?: number; dy?: number };
+export type ScrollGestureEvent = {
+	state?: string;
+	dx?: number;
+	dy?: number;
+	vx?: number;
+	vy?: number;
+};
 
-// Mirrors src-tauri/src/scroll_phase.rs: whether trackpad scrolling is
-// finger-driven, coasting, or over — the bit DOM wheel events strip. Finger
-// deltas ride along in AppKit's scrollingDelta units, the speed a native
-// scroller would move at, where DOM deltas run hotter. Where the bridge
-// never emits (non-macOS, plain browsers, mice), the phase just stays idle.
+export type ReleaseVelocity = { x: number; y: number };
+
 export class ScrollGestureState {
 	#phase: ScrollGesturePhase = "idle";
-	readonly #releaseListeners = new Set<() => void>();
+	readonly #releaseListeners = new Set<(velocity: ReleaseVelocity) => void>();
+	readonly #phaseListeners = new Set<(phase: ScrollGesturePhase) => void>();
 	readonly #deltaListeners = new Set<(dx: number, dy: number) => void>();
 
 	get phase(): ScrollGesturePhase {
@@ -23,20 +29,33 @@ export class ScrollGestureState {
 		return this.#phase === "fingers";
 	}
 
-	ingest({ state, dx, dy }: ScrollGestureEvent): void {
+	ingest({ state, dx, dy, vx = 0, vy = 0 }: ScrollGestureEvent): void {
 		if (state === "released") {
-			this.#phase = "idle";
-			for (const listener of this.#releaseListeners) listener();
+			this.#setPhase("idle");
+			for (const listener of this.#releaseListeners)
+				listener({ x: vx, y: vy });
 			return;
 		}
 		if (state !== undefined)
-			this.#phase =
-				state === "fingers" || state === "momentum" ? state : "idle";
+			this.#setPhase(
+				state === "fingers" || state === "momentum" ? state : "idle",
+			);
 		if (this.#phase === "fingers" && dx !== undefined && dy !== undefined)
 			for (const listener of this.#deltaListeners) listener(dx, dy);
 	}
 
-	onRelease(listener: () => void): () => void {
+	#setPhase(phase: ScrollGesturePhase): void {
+		if (phase === this.#phase) return;
+		this.#phase = phase;
+		for (const listener of this.#phaseListeners) listener(phase);
+	}
+
+	onPhaseChange(listener: (phase: ScrollGesturePhase) => void): () => void {
+		this.#phaseListeners.add(listener);
+		return () => this.#phaseListeners.delete(listener);
+	}
+
+	onRelease(listener: (velocity: ReleaseVelocity) => void): () => void {
 		this.#releaseListeners.add(listener);
 		return () => this.#releaseListeners.delete(listener);
 	}
@@ -46,18 +65,26 @@ export class ScrollGestureState {
 		return () => this.#deltaListeners.delete(listener);
 	}
 
-	// Asks the monitor to swallow the rest of the current gesture before
-	// dispatch — the one suppression that neither cancels wheels nor fights
-	// the compositor. The monitor drops the flag itself at gesture end.
 	capture(on: boolean): void {
-		if (!isTauri()) return;
-		void invoke("scroll_gesture_capture", { capture: on }).catch(
+		void invoke("set_scroll_gesture_capture", { capture: on }).catch(
 			console.error,
 		);
 	}
 }
 
 export const scrollGesture = new ScrollGestureState();
+
+export function scrollGestureHere(): ScrollGestureState | null {
+	switch (currentPlatform()) {
+		case "linux":
+		case "macos":
+			return scrollGesture;
+		case "android":
+		case "ios":
+		case "windows":
+			return null;
+	}
+}
 
 let installed = false;
 

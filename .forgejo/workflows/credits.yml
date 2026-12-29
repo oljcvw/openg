@@ -5,22 +5,40 @@ on:
     types: [opened, synchronize, reopened]
     paths:
       - src/**
+      - "!src/lib/i18n/locales/**"
       - scripts/credits/**
       - scripts/gen-credits.ts
       - package.json
       - bun.lock
       - patches/**
       - scripts/patch-deps.ts
-      - svelte.config.js
       - vite.config.mjs
       - src-tauri/Cargo.toml
       - src-tauri/Cargo.lock
       - src-tauri/patches/**
       - src-tauri/about.toml
       - src-tauri/about.hbs
+      - rust-toolchain.toml
       - .forgejo/workflows/credits.yml
   push:
     branches: [main]
+    paths:
+      - src/**
+      - "!src/lib/i18n/locales/**"
+      - scripts/credits/**
+      - scripts/gen-credits.ts
+      - package.json
+      - bun.lock
+      - patches/**
+      - scripts/patch-deps.ts
+      - vite.config.mjs
+      - src-tauri/Cargo.toml
+      - src-tauri/Cargo.lock
+      - src-tauri/patches/**
+      - src-tauri/about.toml
+      - src-tauri/about.hbs
+      - rust-toolchain.toml
+      - .forgejo/workflows/credits.yml
   workflow_dispatch:
 
 concurrency:
@@ -29,7 +47,7 @@ concurrency:
 
 jobs:
   credits:
-    runs-on: ["audit", "hetzner"]
+    runs-on: ["fork", "toolchain", "2c4g", "hetzner"]
     timeout-minutes: 30
     defaults:
       run:
@@ -46,9 +64,7 @@ jobs:
       CI_WORKSPACE: /opt/open-grind-credits
       RUSTUP_HOME: /opt/rust/rustup
       CARGO_TERM_PROGRESS_WHEN: never
-      NODE_OPTIONS: --max-old-space-size=6144
-      CARGO_ABOUT_VERSION: "0.9.2"
-      CARGO_ABOUT_SHA256: 9099a59e820c38a68b9d65f300662a567d56562f9a10f6aa4c7e86c17c2566af
+      NODE_OPTIONS: --max-old-space-size=2048
     steps:
       - name: Verify CI environment
         run: |
@@ -71,24 +87,12 @@ jobs:
           if [ -n "${PR_NUMBER:-}" ]; then
             git fetch -q --depth 1 origin "refs/pull/${PR_NUMBER}/head"
           else
-            git fetch -q --depth 1 origin "$FORGEJO_REF_NAME"
+            git fetch -q --depth 1 origin "$FORGEJO_SHA"
           fi
           git checkout -q FETCH_HEAD
           [ -z "${EXPECTED_SHA:-}" ] || [ "$(git rev-parse HEAD)" = "$EXPECTED_SHA" ] \
             || { echo "FATAL: PR head moved since approval (want $EXPECTED_SHA, got $(git rev-parse HEAD))"; exit 1; }
           git submodule update --init --recursive --quiet
-
-      - name: Install cargo-about
-        run: |
-          set -euo pipefail
-
-          curl -fsSL -o /tmp/cargo-about.tar.gz \
-            "https://github.com/EmbarkStudios/cargo-about/releases/download/${CARGO_ABOUT_VERSION}/cargo-about-${CARGO_ABOUT_VERSION}-x86_64-unknown-linux-musl.tar.gz"
-          echo "${CARGO_ABOUT_SHA256}  /tmp/cargo-about.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/cargo-about.tar.gz -C /tmp
-          install -m 0755 \
-            "/tmp/cargo-about-${CARGO_ABOUT_VERSION}-x86_64-unknown-linux-musl/cargo-about" \
-            /usr/local/bin/cargo-about
 
       - name: Install JS dependencies
         run: cd "$CI_WORKSPACE" && bun install --frozen-lockfile --no-summary

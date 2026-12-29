@@ -2,6 +2,7 @@
   pkgs,
   lib,
   common,
+  cargoXwin,
   arch,
 }:
 let
@@ -54,7 +55,7 @@ let
     ++ common.frontendInputs
     ++ common.nativeCcInputs
     ++ [
-      pkgs.cargo-xwin
+      cargoXwin
       makensisPinned
       nsis
       pkgs.llvmPackages.bintools-unwrapped # lld-link, llvm-lib, llvm-rc, on PATH for writeShellApplication too
@@ -73,6 +74,7 @@ let
     # With the default 16 units the rust_panic type descriptor lands either 
     # first or last in .data (50/50), which breaks Windows reproducibility.
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1";
+    STATIC_VCRUNTIME = "true";
   };
 in
 {

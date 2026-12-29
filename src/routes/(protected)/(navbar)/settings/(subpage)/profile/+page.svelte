@@ -1,10 +1,12 @@
 <script lang="ts">
-	import { getGenders } from "$lib/api/users/genders";
-	import { getProfile } from "$lib/api/users/profiles";
-	import { getPronouns } from "$lib/api/users/pronouns";
-	import { getTags } from "$lib/api/users/tags";
-	import { Skeleton } from "$lib/components/ui/skeleton";
+	import { refreshFeatureFlags } from "#lib/api/feature-flags-state.svelte.ts";
+	import { getGenders } from "#lib/api/users/genders.ts";
+	import { getProfile } from "#lib/api/users/profiles.ts";
+	import { getPronouns } from "#lib/api/users/pronouns.ts";
+	import { getTags } from "#lib/api/users/tags.ts";
+	import { t } from "#lib/i18n/index.ts";
 	import ProfileForm from "./ProfileForm.svelte";
+	import ProfileFormSkeleton from "./ProfileFormSkeleton.svelte";
 
 	const { data }: import("./$types").PageProps = $props();
 
@@ -23,6 +25,7 @@
 				console.error("Failed to load tags", error);
 				return [];
 			}),
+			refreshFeatureFlags(),
 		]);
 		return { profile, genders, pronouns, tags };
 	}
@@ -31,11 +34,7 @@
 </script>
 
 {#await loadPromise}
-	<div class="flex flex-col gap-3">
-		{#each Array.from({ length: 7 })}
-			<Skeleton class="h-12 w-full rounded-xl" />
-		{/each}
-	</div>
+	<ProfileFormSkeleton />
 {:then { profile, genders, pronouns, tags }}
 	<ProfileForm
 		{profile}
@@ -46,6 +45,6 @@
 	/>
 {:catch}
 	<p class="px-1 py-8 text-center text-destructive">
-		Failed to load your profile. Please try again.
+		{t("settings.profile.errors.loadFailed")}
 	</p>
 {/await}

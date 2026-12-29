@@ -2,8 +2,10 @@ import { flushSync } from "svelte";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
+	foldedResumeHandlers,
 	getReceivedTapsMock,
 	markBlockedProfilesUnviewableMock,
+	preferences,
 	reconcileHandlers,
 	showErrorToastMock,
 	subscriptions,
@@ -13,7 +15,9 @@ const {
 } = vi.hoisted(() => ({
 	getReceivedTapsMock: vi.fn(),
 	markBlockedProfilesUnviewableMock: vi.fn(() => Promise.resolve()),
-	reconcileHandlers: [] as (() => void | Promise<void>)[],
+	foldedResumeHandlers: [] as (() => unknown)[],
+	preferences: { stayOnline: true },
+	reconcileHandlers: [] as ((cause?: string) => void | Promise<void>)[],
 	showErrorToastMock: vi.fn(),
 	subscriptions: [] as {
 		eventType: string;
@@ -24,33 +28,50 @@ const {
 	unlistenTapMock: vi.fn(),
 }));
 
-vi.mock("$lib/api/error-toast", () => ({ showErrorToast: showErrorToastMock }));
-vi.mock("$lib/api/interest/taps", () => ({
+vi.mock("#lib/api/error-toast.ts", () => ({
+	showErrorToast: showErrorToastMock,
+}));
+vi.mock("#lib/api/interest/taps.ts", () => ({
 	getReceivedTaps: getReceivedTapsMock,
 }));
-vi.mock("$lib/api/browse/blocks", async (importOriginal) => ({
-	...(await importOriginal<typeof import("$lib/api/browse/blocks")>()),
+vi.mock("#lib/api/browse/blocks.ts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("#lib/api/browse/blocks.ts")>()),
 	markBlockedProfilesUnviewable: markBlockedProfilesUnviewableMock,
 }));
-vi.mock("$lib/util/reconcile", () => ({
+vi.mock("#lib/app-data/preferences.svelte.ts", async (importOriginal) => ({
+	...(await importOriginal<
+		typeof import("#lib/app-data/preferences.svelte.ts")
+	>()),
+	preferencesLoaded: () => true,
+	preferencesSnapshot: () => preferences,
+}));
+vi.mock("#lib/push/opening-deeplink.ts", () => ({
+	pushDeeplinkAhead: () => Promise.resolve(false),
+}));
+vi.mock("#lib/util/reconcile.ts", () => ({
 	reconciler: {
-		subscribe(handler: () => void | Promise<void>) {
+		subscribe(
+			handler: (cause?: string) => void | Promise<void>,
+			options?: { onFoldedResume?: () => unknown },
+		) {
 			reconcileHandlers.push(handler);
+			if (options?.onFoldedResume)
+				foldedResumeHandlers.push(options.onFoldedResume);
 			return unsubscribeReconcileMock;
 		},
 	},
 }));
-import { clearAccountCaches } from "$lib/api/account-caches";
+import { clearAccountCaches } from "#lib/api/account-caches.ts";
 import {
 	markProfileUnviewable,
 	markProfileViewable,
-} from "$lib/api/users/profile-viewability";
-import { mergeProfileEditIntoCaches } from "$lib/api/users/profiles";
-import type { TapProfile } from "$lib/model/interest/tap-profile";
+} from "#lib/api/users/profile-viewability.ts";
+import { mergeProfileEditIntoCaches } from "#lib/api/users/profiles.ts";
+import type { TapProfile } from "#lib/model/interest/tap-profile.ts";
 import { getTapsState, TapsState } from "./taps-state.svelte";
 
-vi.mock("$lib/ws.svelte", async (importOriginal) => ({
-	...(await importOriginal<typeof import("$lib/ws.svelte")>()),
+vi.mock("#lib/ws.svelte.ts", async (importOriginal) => ({
+	...(await importOriginal<typeof import("#lib/ws.svelte.ts")>()),
 	ws: {
 		on(
 			eventType: string | string[],
@@ -110,7 +131,13 @@ function deferred<T>() {
 	return { promise, resolve };
 }
 
-function tapEvent(senderId: number, recipientId: number) {
+function tapEvent({
+	senderId,
+	recipientId,
+}: {
+	senderId: number;
+	recipientId: number;
+}) {
 	return {
 		type: "tap.v1.tap_sent",
 		notificationId: null,
@@ -136,8 +163,93 @@ beforeEach(() => {
 	unsubscribeReconcileMock.mockReset();
 	unlistenTapMock.mockReset();
 	reconcileHandlers.length = 0;
+	foldedResumeHandlers.length = 0;
 	subscriptions.length = 0;
 	tapHandlers.length = 0;
+	preferences.stayOnline = true;
+});
+
+describe("TapsState while Stay online is off", () => {
+	beforeEach(() => {
+		preferences.stayOnline = false;
+		getReceivedTapsMock.mockResolvedValue({ profiles: [tap(1)] });
+	});
+
+	it("waits for the taps screen before its first fetch", async () => {
+		const state = new TapsState({ ourProfileId: 99 });
+		await Promise.resolve();
+
+		expect(getReceivedTapsMock).not.toHaveBeenCalled();
+		expect(state.loading).toBe(true);
+
+		const detach = state.attachView();
+		await vi.waitFor(() => expect(state.taps).toHaveLength(1));
+		detach();
+
+		expect(getReceivedTapsMock).toHaveBeenCalledOnce();
+	});
+
+	it("refreshes on returning to the app only while the taps screen is shown", async () => {
+		const state = new TapsState({ ourProfileId: 99 });
+		const detach = state.attachView();
+		await waitForLoaded(state);
+		getReceivedTapsMock.mockClear();
+
+		await reconcileHandlers[0]?.("resume");
+		expect(getReceivedTapsMock).toHaveBeenCalledOnce();
+
+		detach();
+		await reconcileHandlers[0]?.("resume");
+		expect(getReceivedTapsMock).toHaveBeenCalledOnce();
+	});
+
+	it("never refetches for a reconnect, and catches up once the screen is shown", async () => {
+		const state = new TapsState({ ourProfileId: 99 });
+		state.attachView()();
+		await waitForLoaded(state);
+		getReceivedTapsMock.mockClear();
+
+		const detach = state.attachView();
+		await reconcileHandlers[0]?.("reconnect");
+		await reconcileHandlers[0]?.("resync");
+		detach();
+		expect(getReceivedTapsMock).not.toHaveBeenCalled();
+
+		state.attachView()();
+		await vi.waitFor(() => expect(state.refreshing).toBe(false));
+		expect(getReceivedTapsMock).toHaveBeenCalledOnce();
+	});
+
+	it("catches up the taps screen when a return lands right after a reconnect", async () => {
+		const state = new TapsState({ ourProfileId: 99 });
+		const detach = state.attachView();
+		await waitForLoaded(state);
+		getReceivedTapsMock.mockClear();
+
+		await reconcileHandlers[0]?.("reconnect");
+		expect(getReceivedTapsMock).not.toHaveBeenCalled();
+
+		await foldedResumeHandlers[0]?.();
+		detach();
+
+		expect(getReceivedTapsMock).toHaveBeenCalledOnce();
+	});
+
+	it("waits for the taps screen before refetching for an unblock", async () => {
+		const state = new TapsState({ ourProfileId: 99 });
+		state.attachView()();
+		await waitForLoaded(state);
+		getReceivedTapsMock.mockClear();
+
+		markProfileViewable(1);
+		expect(state.refreshing).toBe(false);
+		await new Promise((resolve) => setTimeout(resolve));
+		expect(getReceivedTapsMock).not.toHaveBeenCalled();
+
+		state.attachView()();
+		await vi.waitFor(() => expect(state.refreshing).toBe(false));
+		expect(getReceivedTapsMock).toHaveBeenCalledOnce();
+	});
 });
 
 describe("TapsState", () => {
@@ -194,9 +306,24 @@ describe("TapsState", () => {
 		const state = new TapsState({ ourProfileId: 99 });
 		await waitForLoaded(state);
 
-		emitTap(tapEvent(1, 99));
+		emitTap(tapEvent({ senderId: 1, recipientId: 99 }));
 
 		expect(state.taps[0]?.isFavorite).toBe(true);
+	});
+
+	it("hands only a tap sent to us to the incoming-tap handler", async () => {
+		getReceivedTapsMock.mockResolvedValue({ profiles: [] });
+		const onIncomingTap = vi.fn();
+		const state = new TapsState({ ourProfileId: 99, onIncomingTap });
+		await waitForLoaded(state);
+
+		emitTap(tapEvent({ senderId: 1, recipientId: 99 }));
+		emitTap(tapEvent({ senderId: 2, recipientId: 7 }));
+
+		expect(onIncomingTap).toHaveBeenCalledExactlyOnceWith({
+			senderId: 1,
+			senderName: "Profile 1",
+		});
 	});
 
 	it("records initial load errors and retries", async () => {
@@ -271,7 +398,7 @@ describe("TapsState", () => {
 		getReceivedTapsMock.mockReturnValueOnce(gate.promise);
 
 		const reconcilePromise = reconcileHandlers[0]?.();
-		emitTap(tapEvent(5, 99));
+		emitTap(tapEvent({ senderId: 5, recipientId: 99 }));
 		gate.resolve({ profiles: [tap(1), tap(2)] });
 		await reconcilePromise;
 
@@ -288,7 +415,7 @@ describe("TapsState", () => {
 		getReceivedTapsMock.mockReturnValueOnce(gate.promise);
 
 		const reconcilePromise = reconcileHandlers[0]?.();
-		emitTap(tapEvent(2, 99));
+		emitTap(tapEvent({ senderId: 2, recipientId: 99 }));
 		gate.resolve({ profiles: [tap(1), tap(2)] });
 		await reconcilePromise;
 
@@ -306,7 +433,7 @@ describe("TapsState", () => {
 
 		expect(state.taps.map((entry) => entry.profileId)).toEqual([2]);
 
-		emitTap(tapEvent(1, 99));
+		emitTap(tapEvent({ senderId: 1, recipientId: 99 }));
 
 		expect(state.taps.map((entry) => entry.profileId)).toEqual([2]);
 
@@ -467,7 +594,7 @@ describe("TapsState unseen marker", () => {
 
 		expect(state.hasUnseen).toBe(false);
 
-		emitTap(tapEvent(5, 99));
+		emitTap(tapEvent({ senderId: 5, recipientId: 99 }));
 		flushSync();
 		stop();
 
@@ -488,7 +615,7 @@ describe("TapsState unseen marker", () => {
 		});
 		flushSync();
 
-		emitTap(tapEvent(5, 99));
+		emitTap(tapEvent({ senderId: 5, recipientId: 99 }));
 		flushSync();
 		stop();
 
@@ -501,11 +628,11 @@ describe("TapsState unseen marker", () => {
 		await waitForLoaded(state);
 		state.markViewed();
 
-		emitTap(tapEvent(5, 7));
+		emitTap(tapEvent({ senderId: 5, recipientId: 7 }));
 
 		expect(state.hasUnseen).toBe(false);
 
-		emitTap(tapEvent(5, 99));
+		emitTap(tapEvent({ senderId: 5, recipientId: 99 }));
 
 		expect(state.hasUnseen).toBe(true);
 	});
