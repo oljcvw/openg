@@ -37,7 +37,14 @@ jobs:
           echo "Found $UPSTREAM_COMMITS new upstream commits."
 
           if [ "$UPSTREAM_COMMITS" -gt 0 ]; then
-            git push --force origin upstream/main:refs/heads/forgejo-sync
+            git switch -C forgejo-sync upstream/main
+            git restore --source=origin/main --staged --worktree -- .github/workflows
+
+            if ! git diff --quiet --cached -- .github/workflows; then
+              git commit -m "Exclude workflow changes from Forgejo sync"
+            fi
+
+            git push --force origin forgejo-sync
             gh pr create \
               --head forgejo-sync \
               --base main \
