@@ -33,20 +33,17 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git switch -C forgejo-sync origin/main
-          git read-tree -m -u upstream/main
-          git restore --source=origin/main --staged --worktree -- .github/workflows
+          UPSTREAM_COMMITS=$(git log HEAD..upstream/main --oneline | wc -l)
+          echo "Found $UPSTREAM_COMMITS new upstream commits."
 
-          git add -A
-          if ! git diff --cached --quiet; then
-            git commit -m "Sync from Forgejo (excluding workflow changes)"
-            git push --force origin forgejo-sync
+          if [ "$UPSTREAM_COMMITS" -gt 0 ]; then
+            git push --force origin upstream/main:refs/heads/forgejo-sync
             gh pr create \
               --head forgejo-sync \
-              --base main \
+              --base development-sync2 \
               --title "Sync from Forgejo" \
-              --body "Automated pull of upstream/main from Forgejo (excluding workflow changes)." \
+              --body "Automated pull of upstream/main from Forgejo. Review and resolve any conflicts here before merging." \
             || echo "PR already open — branch refreshed."
           else
-            echo "Already up to date (excluding workflow changes)."
+            echo "Already up to date."
           fi
